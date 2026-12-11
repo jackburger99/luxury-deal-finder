@@ -1,0 +1,183 @@
+# Luxury brand list for the deal finder.
+#
+# tier 1 = top of the market (bespoke houses, master shoemakers, haute maisons)
+# tier 2 = luxury
+# tier 3 = premium: very well made, lower prices; kept because deals here are still excellent value
+#
+# categories: suit, trousers, dress_shirt, dress_shoes, belt, bag
+# aliases: other spellings to match in titles and descriptions (the name itself always matches)
+# exclude: diffusion or lower lines that should NOT count as this brand
+
+brands:
+  # ---------------- Tailoring houses ----------------
+  - {name: Kiton, tier: 1, categories: [suit, trousers, dress_shirt, dress_shoes, belt, bag], exclude: [knt]}
+  - {name: Cesare Attolini, tier: 1, categories: [suit, trousers, dress_shirt], aliases: [attolini]}
+  - {name: Brioni, tier: 1, categories: [suit, trousers, dress_shirt, dress_shoes, belt]}
+  - {name: Rubinacci, tier: 1, categories: [suit, trousers, dress_shirt], aliases: [mariano rubinacci]}
+  - {name: Sartoria Solito, tier: 1, categories: [suit, trousers], aliases: [solito]}
+  - {name: Orazio Luciano, tier: 1, categories: [suit, trousers]}
+  - {name: Sartoria Dalcuore, tier: 1, categories: [suit, trousers], aliases: [dalcuore]}
+  - {name: Liverano & Liverano, tier: 1, categories: [suit, trousers], aliases: [liverano]}
+  - {name: A. Caraceni, tier: 1, categories: [suit, trousers], aliases: [caraceni]}
+  - {name: Cifonelli, tier: 1, categories: [suit, trousers]}
+  - {name: Anderson & Sheppard, tier: 1, categories: [suit, trousers, dress_shirt], aliases: [anderson sheppard]}
+  - {name: Huntsman, tier: 1, categories: [suit, trousers], aliases: [h huntsman]}
+  - {name: Henry Poole, tier: 1, categories: [suit, trousers]}
+  - {name: Chittleborough & Morgan, tier: 1, categories: [suit, trousers]}
+  - {name: Oxxford, tier: 1, categories: [suit, trousers], aliases: [oxxford clothes]}
+  - {name: Loro Piana, tier: 1, categories: [suit, trousers, dress_shirt, dress_shoes, belt, bag]}
+  - {name: Brunello Cucinelli, tier: 1, categories: [suit, trousers, dress_shirt, dress_shoes, belt, bag], aliases: [cucinelli]}
+  - {name: Tom Ford, tier: 1, categories: [suit, trousers, dress_shirt, dress_shoes, belt, bag]}
+  - {name: Berluti, tier: 1, categories: [suit, trousers, dress_shoes, belt, bag]}
+  - {name: Hermès, tier: 1, categories: [suit, dress_shirt, dress_shoes, belt, bag], aliases: [hermes]}
+  - {name: Ambrosi, tier: 1, categories: [trousers], aliases: [ambrosi napoli]}
+  - {name: Ermenegildo Zegna, tier: 2, categories: [suit, trousers, dress_shirt, dress_shoes, belt, bag], aliases: [zegna, zegna couture], exclude: [z zegna, zzegna]}
+  - {name: Ralph Lauren Purple Label, tier: 2, categories: [suit, trousers, dress_shirt, dress_shoes, belt, bag], aliases: [purple label]}
+  - {name: Isaia, tier: 2, categories: [suit, trousers, dress_shirt]}
+  - {name: Canali, tier: 2, categories: [suit, trousers, dress_shirt]}
+  - {name: Belvest, tier: 2, categories: [suit, trousers]}
+  - {name: Sartorio Napoli, tier: 2, categories: [suit, trousers], aliases: [sartorio]}
+  - {name: Ring Jacket, tier: 2, categories: [suit, trousers]}
+  - {name: Caruso, tier: 2, categories: [suit, trousers]}
+  - {name: Stile Latino, tier: 2, categories: [suit, trousers]}
+  - {name: Sartoria Formosa, tier: 2, categories: [suit, trousers]}
+  - {name: Sciamat, tier: 2, categories: [suit, trousers]}
+  - {name: Saman Amel, tier: 2, categories: [suit, trousers]}
+  - {name: Edward Sexton, tier: 2, categories: [suit, trousers, dress_shirt]}
+  - {name: Thom Sweeney, tier: 2, categories: [suit, trousers]}
+  - {name: Richard James, tier: 2, categories: [suit, trousers, dress_shirt]}
+  - {name: Gieves & Hawkes, tier: 2, categories: [suit, trousers, dress_shirt], aliases: [gieves hawkes]}
+  - {name: Drake's, tier: 2, categories: [suit, trousers, dress_shirt], aliases: [drakes, drakes london]}
+  - {name: Dunhill, tier: 2, categories: [suit, trousers, dress_shirt, belt, bag], aliases: [alfred dunhill]}
+  - {name: Giorgio Armani, tier: 2, categories: [suit, trousers, dress_shirt, dress_shoes, belt], aliases: [armani collezioni], exclude: [armani exchange, emporio armani, a x armani]}
+  - {name: Gucci, tier: 2, categories: [suit, trousers, dress_shoes, belt, bag]}
+  - {name: Prada, tier: 2, categories: [suit, trousers, dress_shoes, belt, bag], exclude: [prada linea rossa]}
+  - {name: Saint Laurent, tier: 2, categories: [suit, trousers, dress_shirt, dress_shoes, belt, bag], aliases: [yves saint laurent, ysl]}
+  - {name: Dior, tier: 2, categories: [suit, trousers, dress_shirt, dress_shoes, belt, bag], aliases: [dior homme, christian dior]}
+  - {name: Dolce & Gabbana, tier: 2, categories: [suit, trousers, dress_shirt, dress_shoes, belt], aliases: [dolce gabbana], exclude: [d g]}
+  - {name: Alexander McQueen, tier: 2, categories: [suit, trousers, dress_shirt, dress_shoes, belt], exclude: [mcq]}
+  - {name: Givenchy, tier: 2, categories: [suit, trousers, dress_shoes, belt, bag]}
+  - {name: Valentino, tier: 2, categories: [suit, dress_shoes, belt, bag], aliases: [valentino garavani], exclude: [mario valentino]}
+  - {name: Lanvin, tier: 2, categories: [suit, trousers, dress_shirt, dress_shoes, belt]}
+  - {name: Thom Browne, tier: 2, categories: [suit, trousers, dress_shirt, dress_shoes, bag]}
+  - {name: Celine, tier: 2, categories: [suit, belt, bag], aliases: [céline]}
+  - {name: Corneliani, tier: 3, categories: [suit, trousers]}
+  - {name: Lardini, tier: 3, categories: [suit, trousers]}
+  - {name: Boglioli, tier: 3, categories: [suit, trousers]}
+  - {name: Tagliatore, tier: 3, categories: [suit, trousers]}
+  - {name: De Petrillo, tier: 3, categories: [suit, trousers]}
+  - {name: Pal Zileri, tier: 3, categories: [suit, trousers]}
+  - {name: Luigi Bianchi Mantova, tier: 3, categories: [suit, trousers], aliases: [luigi bianchi]}
+  - {name: Cantarelli, tier: 3, categories: [suit, trousers]}
+  - {name: Sartoria Partenopea, tier: 3, categories: [suit, trousers]}
+  - {name: Hickey Freeman, tier: 3, categories: [suit, trousers]}
+  - {name: Samuelsohn, tier: 3, categories: [suit, trousers]}
+  - {name: Paul Stuart, tier: 3, categories: [suit, trousers, dress_shirt, dress_shoes]}
+  - {name: Anglo-Italian, tier: 3, categories: [suit, trousers, dress_shirt], aliases: [anglo italian]}
+  - {name: Burberry, tier: 3, categories: [suit, trousers, belt, bag], exclude: [burberry brit]}
+  - {name: Incotex, tier: 3, categories: [trousers]}
+  - {name: PT Torino, tier: 3, categories: [trousers], aliases: [pt01]}
+  - {name: Rota, tier: 3, categories: [trousers], aliases: [rota pantaloni]}
+  - {name: Berwich, tier: 3, categories: [trousers]}
+  - {name: Briglia 1949, tier: 3, categories: [trousers], aliases: [briglia]}
+
+  # ---------------- Shirtmakers ----------------
+  - {name: Charvet, tier: 1, categories: [dress_shirt]}
+  - {name: Turnbull & Asser, tier: 1, categories: [dress_shirt], aliases: [turnbull asser]}
+  - {name: Luigi Borrelli, tier: 1, categories: [dress_shirt, suit], aliases: [borrelli]}
+  - {name: Frank Foster, tier: 1, categories: [dress_shirt]}
+  - {name: Emma Willis, tier: 1, categories: [dress_shirt]}
+  - {name: Fray, tier: 1, categories: [dress_shirt]}
+  - {name: Finamore, tier: 2, categories: [dress_shirt], aliases: [finamore 1925]}
+  - {name: Barba Napoli, tier: 2, categories: [dress_shirt], aliases: [barba]}
+  - {name: Truzzi, tier: 2, categories: [dress_shirt]}
+  - {name: Emanuel Berg, tier: 2, categories: [dress_shirt]}
+  - {name: Budd, tier: 2, categories: [dress_shirt], aliases: [budd shirtmakers]}
+  - {name: Hilditch & Key, tier: 2, categories: [dress_shirt], aliases: [hilditch key]}
+  - {name: Ascot Chang, tier: 2, categories: [dress_shirt]}
+  - {name: Alessandro Gherardi, tier: 2, categories: [dress_shirt]}
+  - {name: 100Hands, tier: 2, categories: [dress_shirt], aliases: [100 hands]}
+  - {name: New & Lingwood, tier: 2, categories: [dress_shirt, dress_shoes], aliases: [new lingwood]}
+  - {name: Simone Abbarchi, tier: 2, categories: [dress_shirt]}
+  - {name: Mattabisch, tier: 2, categories: [dress_shirt]}
+  - {name: Eton, tier: 3, categories: [dress_shirt], aliases: [eton shirts]}
+  - {name: Giannetto, tier: 3, categories: [dress_shirt], aliases: [giannetto portofino]}
+  - {name: Xacus, tier: 3, categories: [dress_shirt]}
+  - {name: Stenströms, tier: 3, categories: [dress_shirt], aliases: [stenstroms, stenstrom]}
+  - {name: Van Laack, tier: 3, categories: [dress_shirt]}
+
+  # ---------------- Shoemakers ----------------
+  - {name: John Lobb, tier: 1, categories: [dress_shoes, belt, bag]}
+  - {name: Edward Green, tier: 1, categories: [dress_shoes, belt]}
+  - {name: Gaziano & Girling, tier: 1, categories: [dress_shoes], aliases: [gaziano girling]}
+  - {name: Corthay, tier: 1, categories: [dress_shoes, belt], aliases: [pierre corthay]}
+  - {name: George Cleverley, tier: 1, categories: [dress_shoes], aliases: [cleverley]}
+  - {name: Foster & Son, tier: 1, categories: [dress_shoes, belt], aliases: [foster son]}
+  - {name: Saint Crispin's, tier: 1, categories: [dress_shoes], aliases: [saint crispins, st crispins, st crispin s, saint crispin s]}
+  - {name: Stefano Bemer, tier: 1, categories: [dress_shoes, belt]}
+  - {name: Silvano Lattanzi, tier: 1, categories: [dress_shoes], aliases: [lattanzi]}
+  - {name: Yohei Fukuda, tier: 1, categories: [dress_shoes]}
+  - {name: Hiro Yanagimachi, tier: 1, categories: [dress_shoes]}
+  - {name: Norman Vilalta, tier: 1, categories: [dress_shoes]}
+  - {name: Aubercy, tier: 1, categories: [dress_shoes]}
+  - {name: Riccardo Bestetti, tier: 1, categories: [dress_shoes], aliases: [bestetti]}
+  - {name: Bontoni, tier: 1, categories: [dress_shoes, belt]}
+  - {name: Vass, tier: 2, categories: [dress_shoes], aliases: [vass budapest, laszlo vass]}
+  - {name: Enzo Bonafè, tier: 2, categories: [dress_shoes], aliases: [enzo bonafe, bonafe]}
+  - {name: Antonio Meccariello, tier: 2, categories: [dress_shoes], aliases: [meccariello]}
+  - {name: Stefano Branchini, tier: 2, categories: [dress_shoes]}
+  - {name: Santoni, tier: 2, categories: [dress_shoes, belt]}
+  - {name: A. Testoni, tier: 2, categories: [dress_shoes, belt, bag], aliases: [testoni]}
+  - {name: Artioli, tier: 2, categories: [dress_shoes]}
+  - {name: Sutor Mantellassi, tier: 2, categories: [dress_shoes]}
+  - {name: J.M. Weston, tier: 2, categories: [dress_shoes], aliases: [jm weston, j m weston]}
+  - {name: Salvatore Ferragamo, tier: 2, categories: [dress_shoes, belt, bag], aliases: [ferragamo, ferragamo tramezza]}
+  - {name: Christian Louboutin, tier: 2, categories: [dress_shoes, belt, bag], aliases: [louboutin]}
+  - {name: Louis Vuitton, tier: 2, categories: [dress_shoes, belt, bag]}
+  - {name: Bottega Veneta, tier: 1, categories: [dress_shoes, belt, bag]}
+  - {name: Silvano Sassetti, tier: 3, categories: [dress_shoes]}
+  - {name: Gravati, tier: 3, categories: [dress_shoes]}
+  - {name: Moreschi, tier: 3, categories: [dress_shoes, belt]}
+  - {name: Fratelli Rossetti, tier: 3, categories: [dress_shoes]}
+  - {name: Crockett & Jones, tier: 3, categories: [dress_shoes], aliases: [crockett jones]}
+  - {name: Alden, tier: 3, categories: [dress_shoes, belt]}
+  - {name: Church's, tier: 3, categories: [dress_shoes], aliases: [churchs, church s]}
+  - {name: Carmina, tier: 3, categories: [dress_shoes]}
+  - {name: Tod's, tier: 3, categories: [dress_shoes, belt, bag], aliases: [tods, tod s]}
+  - {name: Bally, tier: 3, categories: [dress_shoes, belt, bag]}
+
+  # ---------------- Leather goods: belts & bags ----------------
+  - {name: Moynat, tier: 1, categories: [bag, belt]}
+  - {name: Goyard, tier: 1, categories: [bag]}
+  - {name: Valextra, tier: 1, categories: [bag, belt]}
+  - {name: Delvaux, tier: 1, categories: [bag, belt]}
+  - {name: Asprey, tier: 1, categories: [bag, belt]}
+  - {name: Swaine Adeney Brigg, tier: 1, categories: [bag, belt], aliases: [swaine adeney, swaine]}
+  - {name: Pinel et Pinel, tier: 1, categories: [bag]}
+  - {name: Maison Takuya, tier: 1, categories: [bag, belt]}
+  - {name: Loewe, tier: 2, categories: [belt, bag]}
+  - {name: Fendi, tier: 2, categories: [belt, bag]}
+  - {name: Smythson, tier: 2, categories: [bag]}
+  - {name: Ettinger, tier: 2, categories: [bag, belt]}
+  - {name: Frank Clegg, tier: 2, categories: [bag, belt]}
+  - {name: Serapian, tier: 2, categories: [bag]}
+  - {name: Pineider, tier: 2, categories: [bag]}
+  - {name: Bonastre, tier: 2, categories: [bag]}
+  - {name: Métier, tier: 2, categories: [bag], aliases: [metier london, metier]}
+  - {name: Ghurka, tier: 2, categories: [bag]}
+  - {name: The Row, tier: 2, categories: [bag]}
+  - {name: Mark Cross, tier: 2, categories: [bag]}
+  - {name: T. Anthony, tier: 2, categories: [bag], aliases: [t anthony]}
+  - {name: Montblanc, tier: 3, categories: [belt, bag], aliases: [mont blanc]}
+  - {name: Orciani, tier: 3, categories: [belt, bag]}
+  - {name: Anderson's, tier: 3, categories: [belt], aliases: [andersons, anderson s]}
+  - {name: Il Bisonte, tier: 3, categories: [bag, belt]}
+  - {name: Felisi, tier: 3, categories: [bag, belt]}
+  - {name: Tusting, tier: 3, categories: [bag]}
+  - {name: Lotuff, tier: 3, categories: [bag], aliases: [lotuff leather]}
+  - {name: J.W. Hulme, tier: 3, categories: [bag], aliases: [jw hulme, j w hulme]}
+  - {name: Bennett Winch, tier: 3, categories: [bag]}
+  - {name: Croots, tier: 3, categories: [bag]}
+  - {name: Mulberry, tier: 3, categories: [bag]}
+  - {name: Aspinal of London, tier: 3, categories: [bag, belt], aliases: [aspinal]}
+  - {name: Versace, tier: 3, categories: [belt], exclude: [versace jeans, versus versace]}

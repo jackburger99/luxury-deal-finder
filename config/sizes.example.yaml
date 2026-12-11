@@ -1,0 +1,32 @@
+# SAMPLE sizes, so the program and tests run out of the box. Your real sizes are not stored in this repository:
+#   * on GitHub they come from the repository secret SIZES_YAML (paste the contents of a file shaped like this one)
+#   * on your own computer, put them in config/sizes.local.yaml (ignored by git)
+# Order of use: SIZES_YAML (environment) > config/sizes.local.yaml > this file.
+# "accept" = a confident match. "close" = shown, but flagged for a fit check or tailoring.
+
+dress_shoes:
+  us: {accept: [10, 10.5], close: [9.5, 11]}
+  uk: {accept: [9, 9.5], close: [8.5, 10]}
+  eu: {accept: [43, 43.5], close: [42.5, 44]}
+
+suit:
+  jacket_us: {accept: [40], close: [39, 41]}
+  jacket_eu: {accept: [50], close: []}
+  lengths_ok: [R, regular, null]                 # null = length not stated
+  trouser_waist_in: {accept: [30, 31, 32], close: [33, 34]}
+
+dress_shirt:
+  neck_in: {accept: [15.5, 16, 16.5], close: []}
+  neck_cm: {accept: [39, 40, 41], close: []}
+  sleeve_in: {accept: [34], close: [33, 33.5, 34.5, 35]}   # also accepts ranges like 33/34
+  sleeve_missing_ok: true
+
+trousers:
+  waist_in: {accept: [30, 31, 32], close: [29, 33]}
+  waist_eu: {accept: [46, 48], close: [44, 50]}
+
+belt:
+  length_in: {accept: [32, 33, 34], close: [30, 36]}
+  length_cm: {accept: [80, 85], close: [75, 90]}
+
+bag: {}   # no size

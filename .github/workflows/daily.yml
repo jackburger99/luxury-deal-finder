@@ -1,0 +1,86 @@
+name: Deal search
+
+on:
+  schedule:
+    - cron: "23 4 * * *"     # every day at 4:23 am Eastern, summer and winter
+      timezone: "America/New_York"
+  workflow_dispatch: {}       # "Run workflow" button for manual runs
+
+permissions:
+  contents: read
+
+concurrency:
+  group: daily-deals
+  cancel-in-progress: false
+
+jobs:
+  run:
+    # Manual runs always work. Scheduled runs need the repository variable DAILY_ENABLED=true.
+    if: github.event_name == 'workflow_dispatch' || vars.DAILY_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 340   # GitHub's hard limit is 360
+    steps:
+      - name: Check sizes secret
+        env:
+          SIZES_YAML: ${{ secrets.SIZES_YAML }}
+        run: test -n "$SIZES_YAML" || { echo "Secret SIZES_YAML is not set"; exit 1; }
+
+      # Stop right away, before spending two hours of minutes, if the email can't be sent.
+      - name: Check email login
+        env:
+          SMTP_USER: ${{ secrets.SMTP_USER }}
+          SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
+        run: |
+          python3 - <<'PY'
+          import os, smtplib
+          with smtplib.SMTP("smtp.gmail.com", 587, timeout=30) as s:
+              s.starttls()
+              s.login(os.environ["SMTP_USER"], os.environ["SMTP_PASSWORD"])
+          PY
+
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - run: pip install -r requirements.txt
+
+      # Headless browser for marketplaces whose pages are built with JavaScript.
+      - run: python -m playwright install --with-deps chromium
+
+      # The price-history database is too big to keep in git, so it lives in the
+      # Actions cache (restored from the latest run, saved again at the end).
+      - name: Restore price history
+        uses: actions/cache/restore@v4
+        with:
+          path: data/deals.db
+          key: deals-db-${{ github.run_id }}
+          restore-keys: deals-db-
+
+      - name: Find deals
+        env:
+          SIZES_YAML: ${{ secrets.SIZES_YAML }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          MISTRAL_API_KEY: ${{ secrets.MISTRAL_API_KEY }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          EBAY_CLIENT_ID: ${{ secrets.EBAY_CLIENT_ID }}
+          EBAY_CLIENT_SECRET: ${{ secrets.EBAY_CLIENT_SECRET }}
+          TAVILY_API_KEY: ${{ secrets.TAVILY_API_KEY }}
+          ETSY_API_KEY: ${{ secrets.ETSY_API_KEY }}
+          ETSY_SHARED_SECRET: ${{ secrets.ETSY_SHARED_SECRET }}
+          SERPAPI_KEY: ${{ secrets.SERPAPI_KEY }}
+          APIFY_TOKEN: ${{ secrets.APIFY_TOKEN }}
+          SMTP_USER: ${{ secrets.SMTP_USER }}
+          SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
+          ALERT_TO: ${{ secrets.ALERT_TO }}
+        run: python -m dealfinder.main
+
+      - name: Save price history
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: data/deals.db
+          key: deals-db-${{ github.run_id }}

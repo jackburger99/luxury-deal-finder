@@ -1,0 +1,113 @@
+"""Groq backup reader and the Gemini -> Groq fallback (offline)."""
+import json
+
+from dealfinder.groq import FallbackExtractor, GroqExtractor, MistralExtractor, OpenRouterExtractor
+from tests.test_free_direct import answer as gemini_answer, items, rec, FakeSession
+
+
+class Resp:
+    def __init__(self, status, body, headers=None):
+        self.status_code, self._body, self.headers = status, body, headers or {}
+        self.text = json.dumps(body)
+
+    def json(self):
+        return self._body
+
+
+def ok(results):
+    return Resp(200, {"choices": [{"finish_reason": "stop",
+                                   "message": {"content": json.dumps({"results": results})}}]})
+
+
+def groq(responses, **kw):
+    s = FakeSession(responses)
+    return GroqExtractor(["g1", "g2"], api_key="k", session=s, sleep=lambda x: None, min_interval=0, **kw), s
+
+
+def test_groq_maps_ids_and_splits_into_small_batches():
+    ex, s = groq([ok([rec(1), rec(2)]), ok([rec(1)])], batch_size=2)
+    out = ex.extract_batch(items(3))
+    assert [r.key for r in out] == ["t:0", "t:1", "t:2"] and all(r.data for r in out)
+    assert len(s.bodies) == 2
+    b = s.bodies[0]
+    assert b["response_format"]["type"] == "json_schema" and b["messages"][1]["content"].count("=== Listing id=") == 2
+    assert s.urls[0] == "https://api.groq.com/openai/v1/chat/completions"
+
+
+def test_groq_daily_limit_moves_to_next_model_then_stops():
+    daily = Resp(429, {"error": {"message": "Rate limit reached on tokens per day (TPD): Limit 200000"}})
+    ex, s = groq([daily, ok([rec(1)]), daily])
+    assert ex.extract_batch(items(1))[0].data
+    assert s.bodies[0]["model"] == "g1" and s.bodies[1]["model"] == "g2"
+    out = ex.extract_batch(items(1))
+    assert out[0].data is None and out[0].error == "ai quota used up for today" and ex.exhausted
+
+
+def test_groq_per_minute_limit_waits_and_retries():
+    waits = []
+    rpm = Resp(429, {"error": {"message": "Rate limit reached on tokens per minute (TPM)"}}, {"retry-after": "12"})
+    s = FakeSession([rpm, ok([rec(1)])])
+    ex = GroqExtractor(["g1"], api_key="k", session=s, sleep=waits.append, min_interval=0)
+    assert ex.extract_batch(items(1))[0].data and 13.0 in waits
+
+
+def test_groq_bad_key_stops_cleanly():
+    ex, _ = groq([Resp(401, {"error": {"message": "Invalid API Key"}})])
+    out = ex.extract_batch(items(1))
+    assert out[0].data is None and ex.exhausted
+
+
+def test_groq_schema_rejected_falls_back_to_prompt_json():
+    ex, s = groq([Resp(400, {"error": {"message": "schema not supported"}}), ok([rec(1)])])
+    assert ex.extract_batch(items(1))[0].data
+    assert s.bodies[1]["response_format"] == {"type": "json_object"}
+
+
+def test_fallback_sends_only_unread_listings_to_groq():
+    from dealfinder.gemini import GeminiExtractor
+    daily = Resp(429, {"error": {"code": 429, "message": "quota", "details": [
+        {"violations": [{"quotaId": "GenerateRequestsPerDayPerProjectPerModel-FreeTier"}]}]}})
+    gs = FakeSession([gemini_answer([rec(1)]), daily])          # model 1 reads the batch, then its day ends
+    g = GeminiExtractor(["m1"], api_key="k", session=gs, sleep=lambda x: None, min_interval=0, batch_size=8)
+    q, qs = groq([ok([rec(1)])])
+    fb = FallbackExtractor([g, q])
+    first = fb.extract_batch(items(1))
+    assert first[0].data and not fb.exhausted and not qs.bodies
+    second = fb.extract_batch(items(1))                          # Gemini is out; Groq reads it
+    assert second[0].data and len(qs.bodies) == 1
+    assert fb.batch_size == 8
+
+
+def test_fallback_not_used_without_key(monkeypatch):
+    from dealfinder.config import load_config
+    from dealfinder.main import make_extractor
+    monkeypatch.setenv("GEMINI_API_KEY", "x")
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
+    monkeypatch.delenv("MISTRAL_API_KEY", raising=False)
+    assert type(make_extractor(load_config())).__name__ == "GeminiExtractor"
+    monkeypatch.setenv("GROQ_API_KEY", "y")
+    assert [type(r).__name__ for r in make_extractor(load_config()).readers] == ["GeminiExtractor", "GroqExtractor"]
+    monkeypatch.setenv("MISTRAL_API_KEY", "z")
+    assert [type(r).__name__ for r in make_extractor(load_config()).readers] == [
+        "GeminiExtractor", "MistralExtractor", "GroqExtractor"]
+    monkeypatch.setenv("OPENROUTER_API_KEY", "w")
+    assert [type(r).__name__ for r in make_extractor(load_config()).readers] == [
+        "GeminiExtractor", "MistralExtractor", "OpenRouterExtractor", "GroqExtractor"]
+
+
+def test_mistral_uses_its_own_url_and_stops_when_plan_refuses():
+    s = FakeSession([ok([rec(1)]), Resp(402, {"message": "payment required"})])
+    ex = MistralExtractor(["mistral-small-latest"], api_key="k", session=s, sleep=lambda x: None, min_interval=0)
+    assert ex.extract_batch(items(1))[0].data
+    assert s.urls[0] == "https://api.mistral.ai/v1/chat/completions" and "max_tokens" in s.bodies[0]
+    assert ex.extract_batch(items(1))[0].data is None and ex.exhausted
+
+
+def test_openrouter_uses_prompt_json_and_schema_error_does_not_drop_the_model():
+    s = FakeSession([ok([rec(1)])])
+    ex = OpenRouterExtractor(["a:free"], api_key="k", session=s, sleep=lambda x: None, min_interval=0)
+    assert ex.extract_batch(items(1))[0].data
+    assert s.urls[0] == "https://openrouter.ai/api/v1/chat/completions" and s.bodies[0]["response_format"] == {"type": "json_object"}
+    s2 = FakeSession([Resp(400, {"error": {"message": "this model does not support response_format json_schema"}}), ok([rec(1)])])
+    g = GroqExtractor(["m"], api_key="k", session=s2, sleep=lambda x: None, min_interval=0)
+    assert g.extract_batch(items(1))[0].data and "m" not in g.dead

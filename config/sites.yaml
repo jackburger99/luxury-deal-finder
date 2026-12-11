@@ -1,0 +1,58 @@
+# Sites covered beyond the APIs.
+#
+# Store feeds: boutiques and makers whose whole catalog is public JSON.
+# Each is tried as Shopify (/products.json), then WooCommerce (/wp-json/wc/store/v1/products).
+# Stores with neither are skipped automatically, so it's safe to add any shop you like.
+# Stores that price in another currency are written as {domain: ..., currency: ...}.
+store_feeds:
+  - leffot.com
+  - thearmoury.com
+  - nomanwalksalone.com
+  - {domain: skoaktiebolaget.se, currency: SEK}
+  - drakes.com
+  - angloitalian.com
+  - brycelandsco.com
+  - wrongweather.net
+  - {domain: thebureaubelfast.com, currency: GBP}
+  - hangerproject.com
+  - stoffa.co
+  - sidmashburn.com
+  - {domain: theanthology.com.hk, currency: HKD}
+  - pfranco.com
+  - frankclegg.com
+  - lotuffleather.com
+  - jwhulme.com
+  - {domain: croots.co.uk, currency: GBP}
+  - bennettwinch.com
+  - theshoemart.com
+  - stridewise.com
+  - maisontakuya.com
+  - {domain: ettinger.co.uk, currency: GBP}
+  - {domain: tusting.co.uk, currency: GBP}
+  - epauletshop.com
+  - thearmoury.com
+
+# Resale and retail sites searched daily (Tavily, free) for listings added in the past week.
+# One search covers all of them at once. The program reads each listing's schema.org
+# product data where the site's robots.txt allows it.
+site_sweep_domains:
+  - therealreal.com
+  - vestiairecollective.com
+  - poshmark.com
+  - grailed.com
+  - theoutnet.com
+  - yoox.com
+  - ssense.com
+  - mrporter.com
+  - farfetch.com
+  - saksoff5th.com
+  - nordstromrack.com
+  - bergdorfgoodman.com
+  - neimanmarcus.com
+  - fashionphile.com
+  - rebag.com
+  - 1stdibs.com
+  - mercari.com
+  - etsy.com
+  - hewi.com
+  - styleforum.net

@@ -1,0 +1,157 @@
+# Main settings for the deal finder. Edit freely.
+
+deal_rules:
+  min_discount_pct: 50          # a deal must be at least this % below comparable items of the same condition
+  retailer_sources: [store_feeds]   # shops: only their own markdowns count, never full price vs. other items
+  watchlist_discount_pct: 40    # 40–50% below goes in a "close calls" section of the report (not emailed)
+  min_comps: 8                  # minimum comparable listings needed to trust a baseline
+  comp_window_days: 90          # how far back comparable prices count
+  min_condition: good           # lowest acceptable: new_with_tags, new_without_tags, excellent, very_good, good
+  include_unknown_size: false   # true = also show listings where the size could not be confirmed
+  trim_outliers_pct: 10         # drop the top/bottom 10% of comps before taking the median
+
+# What to look for in each category. Queries are combined with each brand: "<brand> <query>".
+categories:
+  dress_shirt:
+    label: White dress shirt
+    queries: [white dress shirt]
+    required_color: white
+    price_usd: [40, 2000]
+    allowed_item_types: [dress_shirt]
+  dress_shoes:
+    label: Black dress shoes
+    queries: [black dress shoes]
+    required_color: black
+    price_usd: [80, 6000]
+    allowed_item_types: [oxford, derby, loafer, monk_strap]
+    allowed_materials: [leather, suede, exotic_leather]
+  trousers:
+    label: Black trousers
+    queries: [black trousers]
+    required_color: black
+    price_usd: [40, 3000]
+    allowed_item_types: [trousers]
+  suit:
+    label: Full suit
+    queries: [suit]
+    required_color: null        # any color
+    price_usd: [150, 15000]
+    allowed_item_types: [suit]
+  belt:
+    label: Black leather belt
+    queries: [black leather belt]
+    required_color: black
+    price_usd: [40, 3000]
+    allowed_item_types: [belt]
+    allowed_materials: [leather, suede, exotic_leather]
+  bag:
+    label: Leather bag
+    queries: [leather bag]
+    required_color: null
+    price_usd: [150, 40000]
+    # Real bags only: no wash bags/dopp kits, belt bags, wallets or pouches; leather, not canvas or nylon.
+    allowed_item_types: [briefcase, holdall_weekender, tote, messenger, backpack, crossbody]
+    allowed_materials: [leather, suede, exotic_leather]
+    require_handmade: false       # true = only bags the listing calls handmade, hand-stitched or bespoke
+
+# Words that disqualify a listing before any AI reading (saves money).
+exclude_keywords:
+  - womens
+  - women s
+  - ladies
+  - kids
+  - boys
+  - replica
+  - inspired
+  - dupe
+  - box only
+  - dust bag only
+  - empty box
+  - buckle only
+  - strap only
+  - shoe trees only
+  - lot of
+  - wholesale
+
+# Rough exchange rates to USD for listings priced in other currencies.
+fx_to_usd: {USD: 1.0, EUR: 1.08, GBP: 1.27, CAD: 0.73, AUD: 0.66, JPY: 0.0067, CHF: 1.13, SEK: 0.096, HKD: 0.128}
+
+sources:
+  # Every source below is free. Sources whose key isn't set are skipped automatically.
+  ebay:
+    enabled: true                 # official Browse API, free (5,000 calls/day)
+    marketplace: EBAY_US
+    max_calls_per_day: 4500
+    results_per_query: 100
+    max_detail_fetches: 2500      # full descriptions fetched only for listings that pass the pre-filter
+  etsy:
+    enabled: true                 # official Open API v3, free (needs an approved Etsy app)
+    daily_query_budget: 400
+  store_feeds:
+    enabled: true                 # public Shopify / WooCommerce catalog feeds, free, no key
+    max_pages_per_store: 20
+  marketplaces:
+    enabled: true                 # Grailed, Poshmark, Mercari, Vinted, The RealReal, Vestiaire, ... read directly
+                                  # from their public pages; per-site settings in config/marketplaces.yaml
+  # Optional outside services (each has a free plan). Off by default; set enabled: true and add the key to use.
+  site_sweep:
+    enabled: false                # Tavily free plan: 1,000 searches/month, no credit card
+    daily_search_budget: 30
+    time_range: week
+    fetch_product_pages: true
+  google_shopping:
+    enabled: false                # SerpApi free plan: 250 searches/month
+    daily_search_budget: 8
+  grailed_apify:
+    enabled: false                # Apify free plan ($5 usage/month); Grailed is now read directly instead
+    actor_id: bovi~grailed-listings
+    max_items_per_query: 20
+    daily_query_budget: 3
+    include_sold: true
+    input_template: {searchQuery: "{query}", maxItems: "{max_items}", includeSold: "{include_sold}"}
+
+ai:
+  provider: gemini                # gemini (free tier) or anthropic (pay-as-you-go, optional)
+  gemini:
+    # Each model has its own free daily quota; when one is used up the next is used.
+    # Check the exact ids for your key with: python -m dealfinder.probe --ai
+    models: [gemini-3.1-flash-lite, gemini-3.5-flash-lite]
+    batch_size: 8                 # listings per AI request; 8 x ~900 requests = ~7,000 listings/day
+    max_requests_per_model_per_day: 450   # free tier is about 500/day per model; keeps a margin
+    min_seconds_between_requests: 6       # free tier allows a few requests per minute
+  mistral:
+    # Backup reader after Gemini, only if MISTRAL_API_KEY is set. Mistral's free API limits are only shown in its
+    # admin panel (admin.mistral.ai > API > Rate limits), so the pace is cautious; a refusal just drops it.
+    models: [mistral-small-latest]
+    batch_size: 8
+    description_char_limit: 2500
+    max_requests_per_model_per_day: 400
+    min_seconds_between_requests: 3
+  openrouter:
+    # Backup reader after Mistral, only if OPENROUTER_API_KEY is set. Its free models share ONE allowance of
+    # 50 requests a day, so the cap is per model: 2 models x 22 = 44. Free model names change; a missing one is skipped.
+    models: [google/gemma-4-31b-it:free, nvidia/nemotron-3.5-super-vl:free]
+    batch_size: 8
+    description_char_limit: 2500
+    max_requests_per_model_per_day: 22
+    min_seconds_between_requests: 4
+  groq:
+    # Backup reader after OpenRouter, used only after Gemini's daily quota is used up, and only if GROQ_API_KEY is set.
+    # Groq's free tier is small (per model: 8,000 tokens/minute, 200,000 tokens/day), so it adds ~150 listings
+    # a day per model. Each model has its own allowance.
+    models: [openai/gpt-oss-120b, openai/gpt-oss-20b]
+    batch_size: 4
+    description_char_limit: 1200
+    max_requests_per_model_per_day: 35
+    min_seconds_between_requests: 45
+  anthropic:
+    model: claude-haiku-5-5
+    max_concurrency: 6
+  max_run_minutes: 300            # stop reading after this long so the report and email still go out (GitHub's job limit is 6 hours)
+  max_listings_per_run: 12000      # unread listings wait for the next run
+  description_char_limit: 2500
+  enrich_concurrency: 6
+
+report:
+  site_title: Luxury Deal Finder
+  max_close_calls: 40

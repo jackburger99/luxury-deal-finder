@@ -1,0 +1,352 @@
+"""Daily run: collect -> pre-filter -> AI read -> size check -> value against comps -> report + email.
+
+Usage:
+  python -m dealfinder.main                 # full daily run
+  python -m dealfinder.main --sources ebay  # only some sources
+  python -m dealfinder.main --no-email
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import logging
+import os
+import sys
+import time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from typing import Iterable, Optional
+
+from .comps import best_discount, is_deal, value_listing
+from .config import ROOT, Config, load_config
+from .db import DB, now_iso
+from .extract import Extractor
+from .models import CATEGORIES, Listing, condition_rank
+from .notify import email_configured, send_email
+from .prefilter import prefilter, to_usd
+from .report import render_email, render_html
+from .sizes import evaluate as evaluate_size
+from .sources.base import Source
+from .sources.ebay import EbaySource
+from .sources.google_shopping import GoogleShoppingSource
+from .sources.grailed_apify import GrailedApifySource
+from .sources.etsy import EtsySource
+from .sources.marketplaces import MarketplaceSource
+from .sources.site_sweep import SiteSweepSource
+from .sources.store_feeds import StoreFeedSource
+
+log = logging.getLogger("dealfinder")
+
+SOURCE_CLASSES = {
+    "ebay": EbaySource,
+    "etsy": EtsySource,
+    "store_feeds": StoreFeedSource,
+    "site_sweep": SiteSweepSource,
+    "google_shopping": GoogleShoppingSource,
+    "grailed_apify": GrailedApifySource,
+    "marketplaces": MarketplaceSource,
+}
+
+
+# ---------------------------------------------------------------- collect
+def collect(cfg: Config, db: DB, sources: Iterable[Source], stats: dict) -> dict[str, Source]:
+    by_name: dict[str, Source] = {}
+    for src in sources:
+        ok, why = src.available()
+        entry = stats["sources"].setdefault(src.name, {})
+        if not ok:
+            entry["status"] = f"skipped: {why}"
+            log.info("source %s skipped: %s", src.name, why)
+            continue
+        by_name[src.name] = src
+        if src.name == "grailed_apify":
+            by_name["grailed"] = src  # listings from it carry source='grailed'
+        t0 = time.time()
+        new = changed = rejected = 0
+        try:
+            for l in src.search():
+                stats["listings_seen"] += 1
+                usd = to_usd(l.price, l.currency, cfg)
+                pf = prefilter(l, usd, cfg)
+                if not pf.ok:
+                    rejected += 1
+                    continue
+                outcome = db.upsert_listing(l, usd)
+                new += outcome == "new"
+                changed += outcome == "price_changed"
+            db.commit()
+            entry["status"] = "ok"
+        except Exception as e:  # a broken source must not sink the run
+            log.exception("source %s crashed", src.name)
+            entry["status"] = f"error: {e}"[:200]
+        entry.update(src.stats)
+        for site, st in getattr(src, "site_stats", {}).items():
+            stats["sources"][f"{src.name} / {site}"] = {
+                "status": st.get("status"), "queries": st.get("list_pages", 0),
+                "listings": st.get("listings", 0), "errors": st.get("errors", 0)}
+        entry.update({"new": new, "price_changed": changed, "prefiltered_out": rejected,
+                      "seconds": round(time.time() - t0)})
+        log.info("source %s: %s", src.name, entry)
+    return by_name
+
+
+# ---------------------------------------------------------------- AI reading
+def _enrich(sources: dict[str, Source], l: Listing) -> Listing:
+    src = sources.get(l.source)
+    if l.needs_detail and src is not None:
+        try:
+            return src.enrich(l)
+        except Exception as e:  # a failed detail fetch should not lose the listing
+            log.warning("enrich failed for %s: %s", l.url, e)
+    return l
+
+
+def read_new_listings(cfg: Config, db: DB, extractor: Extractor, sources: dict[str, Source], stats: dict,
+                      deadline: Optional[float] = None) -> None:
+    ai = cfg.settings.get("ai", {})
+    rows = db.pending_extraction(int(ai.get("max_listings_per_run", 4000)))
+    log.info("AI reading up to %d new listings", len(rows))
+    batch = max(1, int(getattr(extractor, "batch_size", 8)))
+    chunk = batch * 10
+    with ThreadPoolExecutor(max_workers=int(ai.get("enrich_concurrency", 6))) as pool:
+        for start in range(0, len(rows), chunk):
+            if deadline is not None and time.time() > deadline:
+                stats["ai_stopped"] = "time limit reached; the rest are read on the next run"
+                log.info(stats["ai_stopped"])
+                break
+            if getattr(extractor, "exhausted", False):
+                stats["ai_stopped"] = "daily free AI limit reached; the rest are read on the next run"
+                log.info(stats["ai_stopped"])
+                break
+            part = rows[start:start + chunk]
+            listings = list(pool.map(lambda r: _enrich(sources, Listing(**json.loads(r["payload"]))), part))
+            items = [(r["key"], l) for r, l in zip(part, listings)]
+            for i in range(0, len(items), batch):
+                if getattr(extractor, "exhausted", False) or (deadline is not None and time.time() > deadline):
+                    break
+                group = items[i:i + batch]
+                lookup = dict(group)
+                for res in extractor.extract_batch(group):
+                    stats["ai_reads"] += 1
+                    if res.data is None:
+                        stats["ai_errors"] += 1
+                        if res.error == "model declined":
+                            db.mark_rejected(res.key, "AI declined to read")
+                        continue  # errors stay 'new' and are retried next run
+                    _store_extraction(cfg, db, res.key, lookup[res.key], res.data)
+                db.commit()
+    db.commit()
+
+
+def _store_extraction(cfg: Config, db: DB, key: str, l: Listing, ex: dict) -> None:
+    if not ex.get("is_relevant") or ex.get("category") not in CATEGORIES:
+        db.mark_rejected(key, f"not relevant ({ex.get('category')})")
+        return
+    rules = cfg.category(ex["category"])
+    itype, material = ex.get("item_type") or "other", ex.get("main_material") or "unknown"
+    allowed_types = rules.get("allowed_item_types")
+    if allowed_types and itype not in allowed_types:
+        db.mark_rejected(key, f"wrong item type: {itype}")
+        return
+    allowed_mat = rules.get("allowed_materials")
+    if allowed_mat and material not in allowed_mat and material != "unknown":
+        db.mark_rejected(key, f"wrong material: {material}")
+        return
+    if rules.get("require_handmade") and not ex.get("handmade_or_bespoke"):
+        db.mark_rejected(key, "not stated as handmade/bespoke")
+        return
+    ai_brand = (ex.get("brand") or "").strip()
+    if ai_brand and ai_brand.lower() not in ("unknown", "none", "n/a"):
+        brand = cfg.matcher.canonical(ai_brand) or cfg.matcher.find(ai_brand)
+    else:  # the AI couldn't tell; fall back to the title only (never the shop's name)
+        brand = cfg.matcher.find(l.title)
+    if brand is None:
+        db.mark_rejected(key, f"brand not on list: {ai_brand or 'unknown'}")
+        return
+    status, note = evaluate_size(ex["category"], ex.get("sizes"), cfg.sizes)
+    db.save_extraction(key, ex, {
+        "payload": l.to_json(),
+        "category": ex["category"],
+        "brand": brand.name,
+        "tier": brand.tier,
+        "condition_grade": ex.get("condition_grade", "unknown"),
+        "model_line": (ex.get("model_line") or None),
+        "color": (ex.get("primary_color") or "").lower(),
+        "size_status": status,
+        "size_notes": note,
+        "item_type": itype,
+    })
+
+
+# ---------------------------------------------------------------- deals
+def find_deals(cfg: Config, db: DB, run_started: str) -> tuple[list[dict], list[dict]]:
+    rules = cfg.settings["deal_rules"]
+    threshold = float(rules["min_discount_pct"])
+    watch = float(rules["watchlist_discount_pct"])
+    min_rank = condition_rank(rules.get("min_condition", "good"))
+    size_ok = {"match", "close", "n/a"} | ({"unknown"} if rules.get("include_unknown_size") else set())
+
+    retailers = set(rules.get("retailer_sources", ["store_feeds"]))
+    deals, close = [], []
+    for row in db.candidates(run_started):
+        cat = row["category"]
+        want_color = cfg.category(cat).get("required_color")
+        if want_color and want_color not in (row["color"] or ""):
+            continue
+        if condition_rank(row["condition_grade"]) > min_rank:
+            continue
+        if row["size_status"] not in size_ok:
+            continue
+        ex = json.loads(row["extraction"] or "{}")
+        payload = json.loads(row["payload"])
+        retail = payload.get("original_price") or ex.get("original_retail_usd")
+        if row["source"] in retailers:
+            # A shop's own catalogue at its normal price is not a deal, however it compares with other
+            # items. Shop listings count only through their own markdown (sale price vs. was-price).
+            if not payload.get("original_price"):
+                continue
+            v = value_listing(db, row, rules, retail_hint=float(payload["original_price"]))
+            v.discount_pct, v.baseline = None, None
+            v.basis = "shop markdown"
+        else:
+            v = value_listing(db, row, rules, retail_hint=retail)
+        deal, basis = is_deal(v, threshold)
+        pct = best_discount(v)
+        if pct is None:
+            continue
+        d = {
+            "key": row["key"], "url": row["url"], "title": row["title"], "site": row["site"],
+            "brand": row["brand"], "tier": row["tier"], "category": cat,
+            "category_label": cfg.category(cat)["label"],
+            "price": row["price_usd"], "baseline": v.baseline, "basis": v.basis or "; ".join(v.notes),
+            "n_comps": v.n_comps, "retail": v.retail, "discount_pct": pct,
+            "deal_basis": basis or ("comps" if v.discount_pct is not None else "retail"),
+            "condition": row["condition_grade"],
+            "condition_label": (row["condition_grade"] or "").replace("_", " ").capitalize(),
+            "size_status": row["size_status"], "size_note": row["size_notes"],
+            "flaws": ex.get("flaws") or [], "red_flags": ex.get("red_flags") or [],
+            "summary": ex.get("summary"), "handmade": ex.get("handmade_or_bespoke"),
+            "item_type": (ex.get("item_type") or "").replace("_", " "),
+            "image": payload.get("image_url"), "is_auction": payload.get("is_auction"),
+            "end_time": payload.get("end_time"), "alerted_at": row["alerted_at"],
+        }
+        if deal:
+            deals.append(d)
+        elif pct >= watch:
+            close.append(d)
+    deals.sort(key=lambda d: -d["discount_pct"])
+    close.sort(key=lambda d: -d["discount_pct"])
+    return deals, close
+
+
+# ---------------------------------------------------------------- run
+def run(cfg: Config, db: DB, sources: list[Source], extractor: Extractor,
+        out_dir: Path, send: bool = True) -> dict:
+    run_id = db.start_run()
+    started = now_iso()
+    limit = cfg.settings.get("ai", {}).get("max_run_minutes")
+    deadline = time.time() + float(limit) * 60 if limit else None
+    stats = {"listings_seen": 0, "ai_reads": 0, "ai_errors": 0, "sources": {}}
+
+    by_name = collect(cfg, db, sources, stats)
+    read_new_listings(cfg, db, extractor, by_name, stats, deadline)
+    stats["ai_backlog"] = db.conn.execute("SELECT COUNT(*) FROM listings WHERE status='new'").fetchone()[0]
+    stats["ai_requests"] = getattr(extractor, "requests", None)
+    deals, close = find_deals(cfg, db, started)
+
+    stats["deals"] = len(deals)
+    stats["close_calls"] = len(close)
+    stats["history_days"] = db.history_days()
+    stats["ai_cost_usd"] = extractor.cost_usd() if hasattr(extractor, "cost_usd") else 0.0
+    eb = by_name.get("ebay")
+    if eb is not None:
+        stats["sources"]["ebay"]["api_calls"] = getattr(eb, "calls", 0)
+
+    out_dir.mkdir(parents=True, exist_ok=True)
+    title = cfg.settings.get("report", {}).get("site_title", "Luxury Deal Finder")
+    max_close = int(cfg.settings.get("report", {}).get("max_close_calls", 40))
+    (out_dir / "index.html").write_text(render_html(deals, close[:max_close], stats, title), encoding="utf-8")
+    (out_dir / "deals.json").write_text(json.dumps({"generated": started, "deals": deals,
+                                                    "close_calls": close[:max_close], "stats": stats},
+                                                   indent=2, default=str), encoding="utf-8")
+
+    fresh = [d for d in deals if not d.get("alerted_at")]
+    if send:
+        subject, body = render_email(fresh, os.environ.get("REPORT_URL"))
+        sent = send_email(subject, body)
+        if sent:
+            db.mark_alerted([d["key"] for d in fresh])
+        stats["email_failed"] = not sent and email_configured()
+    stats["emailed"] = len(fresh) if send else 0
+
+    stats["pruned"] = db.prune()
+    db.finish_run(run_id, stats)
+    log.info("done: %d deals, %d close calls, AI cost $%.2f", len(deals), len(close), stats["ai_cost_usd"])
+    return stats
+
+
+def make_extractor(cfg: Config) -> Extractor:
+    ai = cfg.settings.get("ai", {})
+    provider = ai.get("provider", "gemini")
+    if provider == "anthropic":
+        from .extract import ClaudeExtractor
+        if not os.environ.get("ANTHROPIC_API_KEY"):
+            raise KeyError("ANTHROPIC_API_KEY")
+        a = ai.get("anthropic", {})
+        return ClaudeExtractor(a.get("model", "claude-haiku-5-5"), int(ai.get("description_char_limit", 4000)),
+                               int(a.get("max_concurrency", 6)))
+    from .gemini import GeminiExtractor
+    if not os.environ.get("GEMINI_API_KEY"):
+        raise KeyError("GEMINI_API_KEY")
+    g = ai.get("gemini", {})
+    gemini = GeminiExtractor(
+        g.get("models", ["gemini-3.1-flash-lite", "gemini-3.5-flash-lite"]),
+        batch_size=int(g.get("batch_size", 8)),
+        char_limit=int(ai.get("description_char_limit", 2500)),
+        max_requests_per_model=int(g.get("max_requests_per_model_per_day", 450)),
+        min_interval=float(g.get("min_seconds_between_requests", 6)),
+    )
+    from .groq import FallbackExtractor, GroqExtractor, MistralExtractor, OpenRouterExtractor
+    readers = [gemini]   # order of use: Gemini, Mistral, OpenRouter, Groq; each only if its key is set
+    for cls, name, models, batch, chars, cap, gap in (
+            (MistralExtractor, "mistral", ["mistral-small-latest"], 8, 2500, 400, 3),
+            (OpenRouterExtractor, "openrouter", ["google/gemma-4-31b-it:free", "nvidia/nemotron-3.5-super-vl:free"],
+             8, 2500, 22, 4),
+            (GroqExtractor, "groq", ["openai/gpt-oss-120b", "openai/gpt-oss-20b"], 4, 1200, 35, 45)):
+        if os.environ.get(cls.key_env):
+            q = ai.get(name, {})
+            readers.append(cls(
+                q.get("models", models), batch_size=int(q.get("batch_size", batch)),
+                char_limit=int(q.get("description_char_limit", chars)),
+                max_requests_per_model=int(q.get("max_requests_per_model_per_day", cap)),
+                min_interval=float(q.get("min_seconds_between_requests", gap))))
+    return FallbackExtractor(readers) if len(readers) > 1 else gemini
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--sources", help="comma-separated subset: " + ",".join(SOURCE_CLASSES))
+    ap.add_argument("--db", default=str(ROOT / "data" / "deals.db"))
+    ap.add_argument("--out", default=str(ROOT / "docs"))
+    ap.add_argument("--no-email", action="store_true")
+    args = ap.parse_args(argv)
+
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    cfg = load_config()
+    try:
+        extractor = make_extractor(cfg)
+    except KeyError as e:
+        log.error("%s is not set (see README: AI key)", e)
+        return 2
+    db = DB(args.db)
+    names = args.sources.split(",") if args.sources else list(SOURCE_CLASSES)
+    sources = [SOURCE_CLASSES[n.strip()](cfg, db) for n in names]
+    try:
+        stats = run(cfg, db, sources, extractor, Path(args.out), send=not args.no_email)
+    finally:
+        db.close()
+    return 1 if stats.get("email_failed") else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

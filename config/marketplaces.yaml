@@ -1,0 +1,122 @@
+# Second-hand marketplaces read directly from their public pages (no API, no paid service).
+#
+# Rules the reader always follows, whatever this file says:
+#   * robots.txt is checked for every page; a page it disallows is skipped
+#   * one page every `delay_seconds` per site, and a daily page cap per site
+#   * no logins, no CAPTCHA solving, no proxies, an honest user agent
+#   * if a site blocks the reader (403, rate limit, "verify you are human"), that site
+#     stops for the day and the report says "blocked"
+#
+# URL placeholders:
+#   {query}       "<brand> <search words>", URL-encoded      e.g. Edward+Green+black+dress+shoes
+#   {brand_slug}  lowercase-hyphenated brand                  e.g. edward-green
+#   {brand_us}    Title_Case_Underscored brand                e.g. Edward_Green
+#   {cat}         this site's path for the category (from `categories:` below)
+# `list_by: brand` = one page per brand (covers every category); `pair` = per brand+category.
+# `listing_pattern` finds listing links in a results page; it must have a (?P<id>...) group.
+# `render: auto` loads the page in a headless browser only when the plain page has no listings.
+#
+# Check what works from your network with:  python -m dealfinder.probe
+
+defaults:
+  delay_seconds: 6
+  max_list_pages: 25          # results pages per site per day (rotates through brands)
+  max_listing_pages: 150      # new listing pages opened per site per day
+  render: auto                # auto | always | never
+  currency: USD
+
+sites:
+  grailed:
+    enabled: false   # blocked automated readers or robots.txt disallows (Dec 2026 test); recheck with probe
+    # /search is disallowed in Grailed's robots.txt; designer pages are allowed.
+    list_by: brand
+    list_url: "https://www.grailed.com/designers/{brand_slug}"
+    listing_pattern: '/listings/(?P<id>\d+)(?:-[\w-]+)?'
+
+  poshmark:
+    enabled: true
+    max_list_pages: 60            # works well, so it gets a bigger daily budget
+    max_listing_pages: 400
+    # /search is disallowed in Poshmark's robots.txt; brand pages are allowed.
+    list_by: pair
+    list_url: "https://poshmark.com/brand/{brand_us}-{cat}"
+    categories:
+      dress_shirt: Men-Shirts-Dress_Shirts
+      dress_shoes: Men-Shoes
+      trousers: Men-Pants
+      suit: Men-Suits_&_Blazers
+      belt: Men-Accessories-Belts
+      bag: Men-Bags
+    listing_pattern: '/listing/[\w%.\-]*?-(?P<id>[0-9a-f]{24})'
+
+  mercari:
+    enabled: false   # blocked automated readers or robots.txt disallows (Dec 2026 test); recheck with probe
+    list_by: pair
+    list_url: "https://www.mercari.com/search/?keyword={query}"
+    listing_pattern: '/us/item/(?P<id>m\d+)'
+
+  vinted:
+    enabled: false   # blocked automated readers or robots.txt disallows (Dec 2026 test); recheck with probe
+    list_by: pair
+    list_url: "https://www.vinted.com/catalog?search_text={query}"
+    listing_pattern: '/items/(?P<id>\d+)(?:-[\w-]+)?'
+
+  therealreal:
+    enabled: false   # blocked automated readers or robots.txt disallows (Dec 2026 test); recheck with probe
+    list_by: pair
+    list_url: "https://www.therealreal.com/products?keywords={query}"
+    listing_pattern: '/products/(?:men|women|home|kids)/[\w/-]+?-(?P<id>[a-z0-9]{4,10})(?=["''?#/\s<])'
+
+  vestiaire:
+    enabled: false   # blocked automated readers or robots.txt disallows (Dec 2026 test); recheck with probe
+    # /search/ is disallowed in Vestiaire's robots.txt; brand-category pages are allowed.
+    list_by: pair
+    list_url: "https://www.vestiairecollective.com/men-{cat}/{brand_slug}/"
+    categories: {dress_shirt: clothing, trousers: clothing, suit: clothing, dress_shoes: shoes, belt: accessories, bag: bags}
+    listing_pattern: '/men-[\w-]+/(?:[\w-]+/)+[\w-]+-(?P<id>\d{6,})\.shtml'
+
+  thredup:
+    enabled: false   # blocked automated readers or robots.txt disallows (Dec 2026 test); recheck with probe
+    list_by: pair
+    list_url: "https://www.thredup.com/men?search_text={query}"
+    listing_pattern: '/product/[\w-]+/(?P<id>\d+)'
+
+  bonanza:
+    enabled: false   # blocked automated readers or robots.txt disallows (Dec 2026 test); recheck with probe
+    list_by: pair
+    list_url: "https://www.bonanza.com/items/search?q%5Bsearch_term%5D={query}"
+    listing_pattern: '/listings/[\w%\-]+/(?P<id>\d+)'
+
+  rubylane:
+    enabled: true
+    # Mostly vintage; only worth checking for bags and belts.
+    list_by: pair
+    only_categories: [bag, belt]
+    list_url: "https://www.rubylane.com/search?q={query}"
+    listing_pattern: '/item/(?P<id>\d+-[\w-]+)'
+
+  1stdibs:
+    enabled: false   # blocked automated readers or robots.txt disallows (Dec 2026 test); recheck with probe
+    # Mostly furniture and art; its fashion section has bags.
+    list_by: pair
+    only_categories: [bag]
+    list_url: "https://www.1stdibs.com/search/?q={query}"
+    listing_pattern: '/fashion/[\w/-]+/id-(?P<id>v_\d+)'
+
+  depop:
+    enabled: false
+    # Depop's robots.txt disallows search and every brand/size/price filter,
+    # so there is no allowed way to look for these items there.
+    list_by: pair
+    list_url: "https://www.depop.com/search/?q={query}"
+    listing_pattern: '/products/(?P<id>[\w-]+)/'
+
+# Not included, and why:
+#   Facebook Marketplace, Nextdoor, VarageSale - only visible when logged in; their terms forbid automated access
+#   Craigslist   - its terms forbid robots/scrapers
+#   OfferUp      - robots.txt disallows keyword searches (q=)
+#   StockX, GOAT - sneakers and streetwear only; no dress shoes, suits or shirts
+#   Whatnot      - live video auctions, no listing pages to read
+#   Reverb (music gear), Swappa (electronics), Chairish (furniture), Kidizen (kids),
+#   Curtsy (mainly women's, app-first) - don't sell these items
+#   eBay, Etsy   - read through their official free APIs instead (faster and complete)
