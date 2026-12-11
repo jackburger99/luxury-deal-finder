@@ -306,14 +306,16 @@ def make_extractor(cfg: Config) -> Extractor:
         max_requests_per_model=int(g.get("max_requests_per_model_per_day", 450)),
         min_interval=float(g.get("min_seconds_between_requests", 6)),
     )
-    from .groq import FallbackExtractor, GroqExtractor, MistralExtractor, OpenRouterExtractor
-    readers = [gemini]   # order of use: Gemini, Mistral, OpenRouter, Groq; each only if its key is set
+    from .groq import CloudflareExtractor, FallbackExtractor, GroqExtractor, MistralExtractor, OpenRouterExtractor
+    readers = [gemini]   # order of use: Gemini, Cloudflare, Mistral, OpenRouter, Groq; each only if its key is set
     for cls, name, models, batch, chars, cap, gap in (
+            (CloudflareExtractor, "cloudflare", ["@cf/google/gemma-4-26b-a4b-it", "@cf/meta/llama-3.1-8b-instruct-fp8-fast"],
+             4, 1500, 150, 3),
             (MistralExtractor, "mistral", ["mistral-small-latest"], 8, 2500, 400, 3),
             (OpenRouterExtractor, "openrouter", ["google/gemma-4-31b-it:free", "nvidia/nemotron-3.5-super-vl:free"],
              8, 2500, 22, 4),
             (GroqExtractor, "groq", ["openai/gpt-oss-120b", "openai/gpt-oss-20b"], 4, 1200, 35, 45)):
-        if os.environ.get(cls.key_env):
+        if os.environ.get(cls.key_env) and all(os.environ.get(e) for e in getattr(cls, "also_env", ())):
             q = ai.get(name, {})
             readers.append(cls(
                 q.get("models", models), batch_size=int(q.get("batch_size", batch)),

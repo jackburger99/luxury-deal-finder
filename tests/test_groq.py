@@ -1,7 +1,7 @@
 """Groq backup reader and the Gemini -> Groq fallback (offline)."""
 import json
 
-from dealfinder.groq import FallbackExtractor, GroqExtractor, MistralExtractor, OpenRouterExtractor
+from dealfinder.groq import FallbackExtractor, GroqExtractor, MistralExtractor, OpenRouterExtractor, CloudflareExtractor
 from tests.test_free_direct import answer as gemini_answer, items, rec, FakeSession
 
 
@@ -87,12 +87,17 @@ def test_fallback_not_used_without_key(monkeypatch):
     assert type(make_extractor(load_config())).__name__ == "GeminiExtractor"
     monkeypatch.setenv("GROQ_API_KEY", "y")
     assert [type(r).__name__ for r in make_extractor(load_config()).readers] == ["GeminiExtractor", "GroqExtractor"]
+    monkeypatch.setenv("CLOUDFLARE_API_TOKEN", "t")   # needs the account id too
+    assert len(make_extractor(load_config()).readers) == 2
+    monkeypatch.setenv("CLOUDFLARE_ACCOUNT_ID", "acct123")
+    assert [type(r).__name__ for r in make_extractor(load_config()).readers] == [
+        "GeminiExtractor", "CloudflareExtractor", "GroqExtractor"]
     monkeypatch.setenv("MISTRAL_API_KEY", "z")
     assert [type(r).__name__ for r in make_extractor(load_config()).readers] == [
-        "GeminiExtractor", "MistralExtractor", "GroqExtractor"]
+        "GeminiExtractor", "CloudflareExtractor", "MistralExtractor", "GroqExtractor"]
     monkeypatch.setenv("OPENROUTER_API_KEY", "w")
     assert [type(r).__name__ for r in make_extractor(load_config()).readers] == [
-        "GeminiExtractor", "MistralExtractor", "OpenRouterExtractor", "GroqExtractor"]
+        "GeminiExtractor", "CloudflareExtractor", "MistralExtractor", "OpenRouterExtractor", "GroqExtractor"]
 
 
 def test_mistral_uses_its_own_url_and_stops_when_plan_refuses():
@@ -111,3 +116,15 @@ def test_openrouter_uses_prompt_json_and_schema_error_does_not_drop_the_model():
     s2 = FakeSession([Resp(400, {"error": {"message": "this model does not support response_format json_schema"}}), ok([rec(1)])])
     g = GroqExtractor(["m"], api_key="k", session=s2, sleep=lambda x: None, min_interval=0)
     assert g.extract_batch(items(1))[0].data and "m" not in g.dead
+
+
+def test_cloudflare_url_plain_json_and_daily_allocation():
+    daily = Resp(429, {"errors": [{"code": 4006, "message": "you have used up your daily free allocation of 10,000 neurons"}],
+                       "error": {"message": "you have used up your daily free allocation of 10,000 neurons"}})
+    s = FakeSession([ok([rec(1)]), daily, daily])
+    ex = CloudflareExtractor(["m1", "m2"], account_id="acct123", api_key="k", session=s, sleep=lambda x: None, min_interval=0)
+    assert ex.extract_batch(items(1))[0].data
+    assert s.urls[0] == "https://api.cloudflare.com/client/v4/accounts/acct123/ai/v1/chat/completions"
+    assert "response_format" not in s.bodies[0] and "JSON Schema" in s.bodies[0]["messages"][0]["content"]
+    out = ex.extract_batch(items(1))
+    assert out[0].data is None and ex.exhausted

@@ -105,7 +105,8 @@ class GroqExtractor:
             body["response_format"] = {"type": "json_schema",
                                        "json_schema": {"name": "listings", "schema": self._schema}}
         else:
-            body["response_format"] = {"type": "json_object"}
+            if self.schema_mode == "prompt":
+                body["response_format"] = {"type": "json_object"}
             system += "\n\nAnswer with JSON matching this JSON Schema:\n" + json.dumps(self._schema)
         body["messages"] = [{"role": "system", "content": system}, {"role": "user", "content": prompt}]
         return body
@@ -132,6 +133,10 @@ class GroqExtractor:
             if r.status_code == 200:
                 return self._parse(r.json())
             msg = _message(r)
+            if "daily free allocation" in msg.lower():   # Cloudflare: the day's free neurons are used up
+                log.info("%s %s: free quota used up; trying next model", self.label, model)
+                self.dead.add(model)
+                continue
             if r.status_code == 429:
                 low = msg.lower()
                 if any(w in low for w in ("per day", "(tpd)", "(rpd)", "per month", "monthly", "quota exceeded")):
@@ -151,9 +156,10 @@ class GroqExtractor:
                 log.warning("%s model %s unavailable (%s); dropping it", self.label, model, msg[:150])
                 self.dead.add(model)
                 continue
-            if r.status_code == 400 and self.schema_mode == "json_schema":
-                log.warning("%s rejected the schema (%s); switching to prompt-only JSON", self.label, msg[:150])
-                self.schema_mode = "prompt"
+            if r.status_code == 400 and self.schema_mode in ("json_schema", "prompt"):
+                nxt = "prompt" if self.schema_mode == "json_schema" else "plain"
+                log.warning("%s rejected the %s request (%s); trying %s", self.label, self.schema_mode, msg[:150], nxt)
+                self.schema_mode = nxt
                 continue
             if r.status_code >= 500:
                 self.sleep(15)
@@ -182,6 +188,20 @@ class MistralExtractor(GroqExtractor):
 
     label, key_env = "mistral", "MISTRAL_API_KEY"
     api_url, token_param = "https://api.mistral.ai/v1/chat/completions", "max_tokens"
+
+
+class CloudflareExtractor(GroqExtractor):
+    """Cloudflare Workers AI: 10,000 free 'neurons' a day shared by every model (no card needed, no data kept).
+    Needs two values, the account id and an API token; the models are asked for plain JSON in the prompt."""
+
+    label, key_env, start_mode = "cloudflare", "CLOUDFLARE_API_TOKEN", "plain"
+    also_env = ("CLOUDFLARE_ACCOUNT_ID",)
+    token_param = "max_tokens"
+
+    def __init__(self, models, *, account_id: Optional[str] = None, **kw):
+        super().__init__(models, **kw)
+        acct = account_id or os.environ["CLOUDFLARE_ACCOUNT_ID"]
+        self.api_url = f"https://api.cloudflare.com/client/v4/accounts/{acct}/ai/v1/chat/completions"
 
 
 class OpenRouterExtractor(GroqExtractor):
