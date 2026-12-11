@@ -128,3 +128,18 @@ def test_cloudflare_url_plain_json_and_daily_allocation():
     assert "response_format" not in s.bodies[0] and "JSON Schema" in s.bodies[0]["messages"][0]["content"]
     out = ex.extract_batch(items(1))
     assert out[0].data is None and ex.exhausted
+
+
+def test_fallback_counts_reads_per_reader_and_email_footer():
+    from dealfinder.report import render_email
+    q1 = GroqExtractor(["g"], api_key="k", session=FakeSession([ok([rec(1)])]), sleep=lambda x: None, min_interval=0)
+    q2 = GroqExtractor(["x"], api_key="k", session=FakeSession([ok([rec(1)])]), sleep=lambda x: None, min_interval=0)
+    q1.label, q2.label = "alpha", "beta"
+    q1.max_requests_per_model = 1
+    fb = FallbackExtractor([q1, q2])
+    fb.extract_batch(items(1))
+    fb.extract_batch(items(1))
+    assert fb.counts == {"alpha": 1, "beta": 1}
+    _, body = render_email([], None, {"ai_by_reader": {"gemini": 7200, "groq": 40}, "ai_backlog": 1234, "run_minutes": 185})
+    assert "Gemini 7,200" in body and "Groq 40" in body and "Left unread: 1,234" in body and "185 min" in body
+    assert "Run time" not in render_email([], None)[1]

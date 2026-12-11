@@ -218,6 +218,7 @@ class FallbackExtractor:
     def __init__(self, readers: list):
         self.readers = readers
         self.batch_size = readers[0].batch_size
+        self.counts: dict[str, int] = {}   # listings each reader read successfully
 
     @property
     def exhausted(self) -> bool:
@@ -237,9 +238,12 @@ class FallbackExtractor:
             if not todo or reader.exhausted:
                 continue
             leftover = []
+            label = getattr(reader, "label", "gemini")
             for res, item in zip(reader.extract_batch(todo), todo):
                 if res.data is None and res.error == "ai quota used up for today":
                     leftover.append(item)
+                elif res.data is not None:
+                    self.counts[label] = self.counts.get(label, 0) + 1
                 results[res.key] = res
             todo = leftover
         for key, _ in todo:   # nobody could read these today

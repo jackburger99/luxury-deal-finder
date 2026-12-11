@@ -110,7 +110,7 @@ def render_html(deals: list[dict], close_calls: list[dict], stats: dict, title: 
 </main></body></html>"""
 
 
-def render_email(deals: list[dict], report_url: str | None) -> tuple[str, str]:
+def render_email(deals: list[dict], report_url: str | None, stats: dict | None = None) -> tuple[str, str]:
     subject = (f"{len(deals)} luxury deal{'s' if len(deals) != 1 else ''} in your size" if deals
                else "No new luxury deals today")
     items = "".join(
@@ -127,5 +127,13 @@ def render_email(deals: list[dict], report_url: str | None) -> tuple[str, str]:
     link = f"<p><a href='{e(report_url)}'>Full report</a></p>" if report_url else ""
     if not deals:
         items = "<tr><td>The search ran. Nothing new was 50% or more below comparable items.</td></tr>"
-    body = f"<div style='font-family:-apple-system,Segoe UI,sans-serif;max-width:640px'><h2>{e(subject)}</h2><table width='100%'>{items}</table>{link}</div>"
+    foot = ""
+    if stats is not None:
+        names = {"gemini": "Gemini", "cloudflare": "Cloudflare", "mistral": "Mistral", "openrouter": "OpenRouter", "groq": "Groq"}
+        by = stats.get("ai_by_reader") or {}
+        reads = " · ".join(f"{names.get(k, k)} {v:,}" for k, v in by.items()) or "none"
+        foot = (f"<p style='color:#666;font-size:13px;border-top:1px solid #eee;padding-top:8px'>"
+                f"Listings read by AI today: {reads} · Left unread: {stats.get('ai_backlog', 0):,} · "
+                f"Run time: {stats.get('run_minutes', 0)} min</p>")
+    body = f"<div style='font-family:-apple-system,Segoe UI,sans-serif;max-width:640px'><h2>{e(subject)}</h2><table width='100%'>{items}</table>{link}{foot}</div>"
     return subject, body

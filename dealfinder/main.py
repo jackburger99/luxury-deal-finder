@@ -246,10 +246,13 @@ def run(cfg: Config, db: DB, sources: list[Source], extractor: Extractor,
     started = now_iso()
     limit = cfg.settings.get("ai", {}).get("max_run_minutes")
     deadline = time.time() + float(limit) * 60 if limit else None
+    t0 = time.time()
     stats = {"listings_seen": 0, "ai_reads": 0, "ai_errors": 0, "sources": {}}
 
     by_name = collect(cfg, db, sources, stats)
     read_new_listings(cfg, db, extractor, by_name, stats, deadline)
+    stats["ai_by_reader"] = dict(getattr(extractor, "counts", None) or
+                                 {"gemini": stats["ai_reads"] - stats["ai_errors"]})
     stats["ai_backlog"] = db.conn.execute("SELECT COUNT(*) FROM listings WHERE status='new'").fetchone()[0]
     stats["ai_requests"] = getattr(extractor, "requests", None)
     deals, close = find_deals(cfg, db, started)
@@ -272,7 +275,8 @@ def run(cfg: Config, db: DB, sources: list[Source], extractor: Extractor,
 
     fresh = [d for d in deals if not d.get("alerted_at")]
     if send:
-        subject, body = render_email(fresh, os.environ.get("REPORT_URL"))
+        stats["run_minutes"] = round((time.time() - t0) / 60)
+        subject, body = render_email(fresh, os.environ.get("REPORT_URL"), stats)
         sent = send_email(subject, body)
         if sent:
             db.mark_alerted([d["key"] for d in fresh])
