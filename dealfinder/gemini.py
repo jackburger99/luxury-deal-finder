@@ -74,6 +74,7 @@ class RateLimited(Exception):
 class GeminiExtractor:
     def __init__(self, models: list[str], *, batch_size: int = 8, char_limit: int = 2500,
                  max_requests_per_model: int = 450, min_interval: float = 6.0,
+                 gemma_min_interval: float = 40.0, gemma_char_limit: int = 1500,
                  api_key: Optional[str] = None, session: Optional[requests.Session] = None,
                  sleep=time.sleep):
         self.api_key = api_key or os.environ["GEMINI_API_KEY"]
@@ -82,6 +83,12 @@ class GeminiExtractor:
         self.char_limit = char_limit
         self.max_requests_per_model = max_requests_per_model
         self.min_interval = min_interval
+        # Gemma models on the Gemini API have their own free quota (separate from the Flash models) but only
+        # ~16,000 tokens a minute each, and take no system instruction or JSON mode, so they are paced per model
+        # and asked for JSON in the prompt.
+        self.gemma_min_interval = gemma_min_interval
+        self.gemma_char_limit = gemma_char_limit
+        self._ready: dict[str, float] = {}
         self.session = session or requests.Session()  # no automatic retries: 429s are handled here
         self.sleep = sleep
         self.used: dict[str, int] = {m: 0 for m in self.models}
@@ -114,8 +121,10 @@ class GeminiExtractor:
         if not items:
             return []
         ids = {str(i + 1): key for i, (key, _) in enumerate(items)}
-        prompt = "\n\n".join(f"=== Listing id={i + 1} ===\n{listing_prompt(l, self.char_limit)}"
-                             for i, (_, l) in enumerate(items))
+
+        def prompt(limit: int) -> str:
+            return "\n\n".join(f"=== Listing id={i + 1} ===\n{listing_prompt(l, limit)}"
+                                 for i, (_, l) in enumerate(items))
         try:
             status, results = self._call(prompt, len(items))
         except QuotaExhausted:
@@ -145,22 +154,38 @@ class GeminiExtractor:
         return [m for m in self.models if m not in self.dead and self.used[m] < self.max_requests_per_model]
 
     def _model(self) -> Optional[str]:
+        """First usable model in list order; a Gemma model still waiting out its pacing gap lets a later Gemma
+        model go first (each has its own per-minute allowance)."""
         now = time.monotonic()
-        for m in self._alive():
-            if self.cool.get(m, 0.0) <= now:
-                return m
-        return None
+        usable = [m for m in self._alive() if self.cool.get(m, 0.0) <= now]
+        if not usable:
+            return None
+        if not _is_gemma(usable[0]):
+            return usable[0]
+        gemmas = [m for m in usable if _is_gemma(m)]
+        return min(gemmas, key=lambda m: (self._ready.get(m, 0.0), gemmas.index(m)))
 
-    def _pace(self) -> None:
+    def _pace(self, model: str = "") -> None:
+        if _is_gemma(model):
+            wait = self._ready.get(model, 0.0) - time.monotonic()
+            if wait > 0:
+                self.sleep(wait)
+            self._ready[model] = time.monotonic() + self.gemma_min_interval
+            return
         wait = self._last + self.min_interval - time.monotonic()
         if wait > 0:
             self.sleep(wait)
         self._last = time.monotonic()
 
-    def _body(self, prompt: str, n: int) -> dict:
-        gen: dict[str, Any] = {"responseMimeType": "application/json",
-                               "maxOutputTokens": min(65000, 1200 * n + 2000)}
+    def _body(self, prompt: str, n: int, model: str = "") -> dict:
+        gen: dict[str, Any] = {"maxOutputTokens": min(65000, 1200 * n + 2000)}
         system = f"{SYSTEM}\n\n{BATCH_RULES}"
+        if _is_gemma(model):
+            system += ("\n\nAnswer with only a JSON object (no other text) matching this JSON Schema:\n"
+                       + json.dumps(self._schema))
+            return {"contents": [{"role": "user", "parts": [{"text": f"{system}\n\n{prompt}"}]}],
+                    "generationConfig": gen}
+        gen["responseMimeType"] = "application/json"
         if self.schema_mode == "json_schema":
             gen["responseJsonSchema"] = self._schema
         else:
@@ -178,11 +203,12 @@ class GeminiExtractor:
             attempts += 1
             if attempts > 8:
                 return "too many retries", []
-            self._pace()
+            self._pace(model)
             self.used[model] += 1
             self.requests += 1
+            text = prompt(self.gemma_char_limit if _is_gemma(model) else self.char_limit) if callable(prompt) else prompt
             try:
-                r = self.session.post(API.format(model=model), json=self._body(prompt, n), timeout=180,
+                r = self.session.post(API.format(model=model), json=self._body(text, n, model), timeout=180,
                                       headers={"x-goog-api-key": self.api_key})
             except requests.RequestException as e:
                 log.warning("gemini network error: %s", e)
@@ -213,7 +239,7 @@ class GeminiExtractor:
                 log.warning("gemini model %s unavailable (%s); dropping it", model, err.get("message"))
                 self.dead.add(model)
                 continue
-            if r.status_code == 400 and self.schema_mode == "json_schema":
+            if r.status_code == 400 and self.schema_mode == "json_schema" and not _is_gemma(model):
                 log.warning("gemini rejected the schema (%s); switching to prompt-only JSON", err.get("message"))
                 self.schema_mode = "prompt"
                 continue
@@ -239,12 +265,18 @@ class GeminiExtractor:
         text = "".join(p.get("text", "") for p in (c.get("content") or {}).get("parts", [])
                        if not p.get("thought"))
         text = re.sub(r"^```(?:json)?\s*|\s*```$", "", text.strip())
+        if not text.startswith(("{", "[")) and "{" in text:   # Gemma may add a line before the JSON
+            text = text[text.index("{"):text.rindex("}") + 1]
         try:
             obj = json.loads(text)
         except json.JSONDecodeError:
             return ("truncated answer" if c.get("finishReason") == "MAX_TOKENS" else "unreadable answer"), []
         results = obj.get("results") if isinstance(obj, dict) else obj
         return ("ok", results) if isinstance(results, list) else ("unreadable answer", [])
+
+
+def _is_gemma(model: str) -> bool:
+    return model.startswith("gemma")
 
 
 def _error(r: requests.Response) -> dict:

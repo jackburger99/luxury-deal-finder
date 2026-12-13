@@ -211,3 +211,17 @@ def test_groq_billing_link_in_minute_limit_is_not_used_up_credit():
                                           "Upgrade at https://console.groq.com/settings/billing"}})
     ex, s = groq([rpm, ok([rec(1)])])
     assert ex.extract_batch(items(1))[0].data and not ex.exhausted
+
+
+def test_gemma_on_gemini_key_gets_json_in_prompt_and_takes_turns():
+    from dealfinder.gemini import GeminiExtractor
+    g = GeminiExtractor(["gemini-x", "gemma-4-31b-it", "gemma-4-26b-a4b-it"], api_key="k", sleep=lambda s: None)
+    b = g._body("listing text", 2, "gemma-4-31b-it")
+    assert "systemInstruction" not in b and "responseMimeType" not in b["generationConfig"]
+    assert "JSON Schema" in b["contents"][0]["parts"][0]["text"]
+    assert "responseMimeType" in g._body("x", 2, "gemini-x")["generationConfig"]
+    g.dead.add("gemini-x")
+    first = g._model(); g._pace(first)
+    assert g._model() != first          # the other Gemma model goes while the first waits out its gap
+    ok, res = g._parse({"candidates": [{"content": {"parts": [{"text": 'Here it is:\n{"results": []}'}]}}]})
+    assert ok == "ok"

@@ -400,6 +400,8 @@ def make_extractor(cfg: Config) -> Extractor:
             char_limit=int(ai.get("description_char_limit", 2500)),
             max_requests_per_model=int(g.get("max_requests_per_model_per_day", 450)),
             min_interval=float(g.get("min_seconds_between_requests", 6)),
+            gemma_min_interval=float(g.get("gemma_min_seconds_between_requests", 40)),
+            gemma_char_limit=int(g.get("gemma_description_char_limit", 1500)),
         ))
     else:
         log.info("GEMINI_API_KEY not set: Gemini is not used in this run")

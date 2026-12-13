@@ -108,13 +108,33 @@ def _samples() -> list[tuple[str, Listing]]:
             for i, (t, p, c, d) in enumerate(rows, 1)]
 
 
+def _probe_gemma(key: str) -> None:
+    """Gemma models on the Gemini key have their own free quota; read the sample batch with each (2 requests)."""
+    import time
+    from .gemini import GeminiExtractor
+    items = _samples()
+    for m in ["gemma-4-31b-it", "gemma-4-26b-a4b-it"]:
+        g = GeminiExtractor([m], batch_size=8, api_key=key, max_requests_per_model=2)
+        t = time.monotonic()
+        res = g.extract_batch(items)
+        ok = [r for r in res if r.data]
+        print(f"\n===== gemini {m}: {len(ok)} of {len(res)} read in {time.monotonic() - t:.0f}s;"
+              f" errors: {sorted({r.error for r in res if r.error})}")
+        if ok:
+            d = ok[0].data
+            print("  first:", {k: d.get(k) for k in ("is_relevant", "category", "brand", "item_type", "condition_grade")},
+                  "sizes:", d.get("sizes"))
+
+
 def probe_readers(cfg) -> None:
     """Send one small batch to every backup reader whose key is set (never Gemini) and print exactly what came
     back, plus each service's free allowance where it reports one. Keys and account ids are never printed."""
     import time
     import requests
     from .main import make_extractor
-    os.environ.pop("GEMINI_API_KEY", None)
+    gemini_key = os.environ.pop("GEMINI_API_KEY", None)
+    if gemini_key:
+        _probe_gemma(gemini_key)
     try:
         ex = make_extractor(cfg)
     except KeyError:
