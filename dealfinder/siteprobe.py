@@ -14,7 +14,7 @@ def public_surplus() -> None:
     s = requests.Session()
     s.headers["User-Agent"] = UA
     for url in ("https://www.publicsurplus.com/sms/browse/cataucs?catid=16",
-                "https://www.publicsurplus.com/sms/browse/search?posting=y&keyWord=gucci",
+                "https://www.publicsurplus.com/sms/browse/search?posting=y&slth=&page=1&sortBy=timeLeft&keyWord=gucci&catId=&endHours=-1&startHours=-1&lowerPrice=0&higherPrice=0&milesLocation=-1&zipCode=&region=all",
                 "https://www.publicsurplus.com/sms/browse/search?tm=m"):
         try:
             r = s.get(url, timeout=30)
@@ -27,8 +27,8 @@ def public_surplus() -> None:
             for m in re.finditer(r'<(input|select)[^>]*name="([^"]+)"[^>]*>', r.text):
                 print("   form field:", m.group(2))
         elif links:
-            i = r.text.find(links[0])
-            print("   around first lot:", re.sub(r"\s+", " ", r.text[max(0, i - 600): i + 900]))
+            i = r.text.find('class="auction-item"')
+            print("   first card:", re.sub(r"\s+", " ", re.sub(r"<div class=\"load-spinner.*?</div> </div> </div>", "", r.text[i: i + 6000]))[:3500])
         time.sleep(3)
 
 
@@ -39,7 +39,20 @@ def ctbids() -> None:
         pg = b.new_page(user_agent=UA)
         seen = []
         pg.on("request", lambda req: seen.append(req.url) if req.resource_type in ("xhr", "fetch") else None)
-        for url in ("https://ctbids.com/", "https://ctbids.com/search?q=rolex", "https://ctbids.com/#!/search?q=rolex"):
+        pg.goto("https://ctbids.com/", wait_until="networkidle", timeout=60000)
+        boxes = pg.eval_on_selector_all("input", "els => els.map(e => [e.type, e.name, e.id, e.placeholder])")
+        print("CT inputs:", boxes)
+        try:
+            box = pg.locator("input[type=search], input[placeholder*='earch' i]").first
+            box.fill("rolex")
+            box.press("Enter")
+            pg.wait_for_load_state("networkidle", timeout=60000)
+            time.sleep(3)
+            print("CT search typed -> url", pg.url)
+        except Exception as e:
+            print("CT search box failed", type(e).__name__, str(e)[:150])
+        time.sleep(3)
+        for url in (pg.url, "https://ctbids.com/estate-sale/list"):
             seen.clear()
             try:
                 pg.goto(url, wait_until="networkidle", timeout=60000)
