@@ -67,6 +67,10 @@ class QuotaExhausted(Exception):
     pass
 
 
+class RateLimited(Exception):
+    """Every model that still has daily quota is resting after per-minute 429s."""
+
+
 class GeminiExtractor:
     def __init__(self, models: list[str], *, batch_size: int = 8, char_limit: int = 2500,
                  max_requests_per_model: int = 450, min_interval: float = 6.0,
@@ -82,6 +86,9 @@ class GeminiExtractor:
         self.sleep = sleep
         self.used: dict[str, int] = {m: 0 for m in self.models}
         self.dead: set[str] = set()
+        self.cool: dict[str, float] = {}
+        self.strikes: dict[str, int] = {}
+        self.cooldown_seconds = 150.0
         self.schema_mode = "json_schema"   # falls back to "prompt" if the API rejects the schema
         self._schema = batch_schema()
         self._last = 0.0
@@ -91,7 +98,14 @@ class GeminiExtractor:
     # ---------------------------------------------------------- public
     @property
     def exhausted(self) -> bool:
-        return self._model() is None or self.failed_batches >= 5
+        return not self._alive() or self.failed_batches >= 5
+
+    def retry_in(self) -> float:
+        if self._model() is not None:
+            return 0.0
+        now = time.monotonic()
+        waits = [self.cool[m] - now for m in self._alive() if m in self.cool]
+        return max(0.0, min(waits)) if waits else 0.0
 
     def cost_usd(self) -> float:
         return 0.0
@@ -106,6 +120,8 @@ class GeminiExtractor:
             status, results = self._call(prompt, len(items))
         except QuotaExhausted:
             return [ExtractionResult(k, None, "ai quota used up for today") for k, _ in items]
+        except RateLimited:
+            return [ExtractionResult(k, None, "ai rate limited") for k, _ in items]
         if status == "blocked":
             if len(items) == 1:
                 return [ExtractionResult(items[0][0], None, "model declined")]
@@ -125,9 +141,13 @@ class GeminiExtractor:
                 for i, key in ids.items()]
 
     # ---------------------------------------------------------- internals
+    def _alive(self) -> list[str]:
+        return [m for m in self.models if m not in self.dead and self.used[m] < self.max_requests_per_model]
+
     def _model(self) -> Optional[str]:
-        for m in self.models:
-            if m not in self.dead and self.used[m] < self.max_requests_per_model:
+        now = time.monotonic()
+        for m in self._alive():
+            if self.cool.get(m, 0.0) <= now:
                 return m
         return None
 
@@ -154,7 +174,7 @@ class GeminiExtractor:
         while True:
             model = self._model()
             if model is None:
-                raise QuotaExhausted()
+                raise (RateLimited() if self._alive() else QuotaExhausted())
             attempts += 1
             if attempts > 8:
                 return "too many retries", []
@@ -169,6 +189,7 @@ class GeminiExtractor:
                 self.sleep(10)
                 continue
             if r.status_code == 200:
+                self.strikes[model] = 0
                 return self._parse(r.json())
             err = _error(r)
             if r.status_code == 429:
@@ -176,9 +197,16 @@ class GeminiExtractor:
                     log.info("gemini %s: daily free quota used up; trying next model", model)
                     self.dead.add(model)
                 else:
-                    delay = min(_retry_delay(err) or 30.0, 120.0)
-                    log.info("gemini %s: per-minute limit, waiting %.0fs", model, delay)
-                    self.sleep(delay)
+                    self.used[model] = max(0, self.used[model] - 1)   # a refused request used none of the day's quota
+                    n = self.strikes[model] = self.strikes.get(model, 0) + 1
+                    if n >= 3:   # rest this model; the next model or reader takes over meanwhile
+                        self.strikes[model] = 0
+                        self.cool[model] = time.monotonic() + self.cooldown_seconds
+                        log.info("gemini %s: still rate limited; resting it for %.0fs", model, self.cooldown_seconds)
+                    else:
+                        delay = min(_retry_delay(err) or 20.0, 60.0)
+                        log.info("gemini %s: per-minute limit, waiting %.0fs", model, delay)
+                        self.sleep(delay)
                 continue
             if r.status_code in (404,) or (r.status_code == 400 and "model" in err.get("message", "").lower()
                                             and "not found" in err.get("message", "").lower()):

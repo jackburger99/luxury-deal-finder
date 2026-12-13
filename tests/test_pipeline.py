@@ -149,3 +149,25 @@ def test_bad_matches_from_first_real_run_are_gone(tmp_path):
     d = next(d for d in data["deals"] if d["key"] == "fixture:55")
     assert "briefcase" in d["basis"]
     db.close()
+
+
+def test_ebay_429_stops_calls_and_remembers(tmp_path, monkeypatch):
+    import os
+    from dealfinder.config import load_config
+    from dealfinder.db import DB
+    from dealfinder.sources import ebay as eb
+    monkeypatch.setenv("EBAY_CLIENT_ID", "x"); monkeypatch.setenv("EBAY_CLIENT_SECRET", "y")
+    db = DB(str(tmp_path / "d.db"))
+    src = eb.EbaySource(load_config(), db)
+    src._token, src._token_exp = "t", 9e12
+
+    class R:
+        status_code, headers, text = 429, {"Retry-After": "0"}, "{}"
+    n = []
+    monkeypatch.setattr(eb.SESSION, "get", lambda *a, **k: n.append(1) or R())
+    monkeypatch.setattr(eb.time, "sleep", lambda s: None)
+    for _ in range(4):
+        assert src._get("/x") is None
+    assert src.blocked and len(n) <= 6          # gave up quickly instead of ~700 retried calls
+    src.save_usage()
+    assert eb.EbaySource(load_config(), db).blocked   # a later run the same day does not start calling again

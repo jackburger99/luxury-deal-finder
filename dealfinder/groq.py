@@ -23,6 +23,10 @@ log = logging.getLogger(__name__)
 
 API = "https://api.groq.com/openai/v1/chat/completions"
 
+QUOTA = "ai quota used up for today"
+BUSY = "ai rate limited"
+HAND_ON = {QUOTA, BUSY}   # errors that mean "this reader could not do it; let the next one try"
+
 
 class GroqExtractor:
     """Reader for any OpenAI-style chat API; Groq by default (see MistralExtractor)."""
@@ -44,6 +48,9 @@ class GroqExtractor:
         self.sleep = sleep
         self.used: dict[str, int] = {m: 0 for m in self.models}
         self.dead: set[str] = set()
+        self.cool: dict[str, float] = {}      # model -> time.monotonic() until which it is resting after repeated 429s
+        self.strikes: dict[str, int] = {}     # consecutive per-minute 429s per model
+        self.cooldown_seconds = 150.0
         self.schema_mode = self.start_mode   # falls back to "prompt" if Groq rejects the schema
         self._schema = batch_schema()
         self._last = 0.0
@@ -52,7 +59,17 @@ class GroqExtractor:
 
     @property
     def exhausted(self) -> bool:
-        return self._model() is None or self.failed_batches >= 3
+        """Finished for today: every model is used up or refused, or the service keeps failing.
+        A model that is only resting after rate limits does not count; it comes back."""
+        return not self._alive() or self.failed_batches >= 3
+
+    def retry_in(self) -> float:
+        """Seconds until a resting model can be used again (0 if one is usable now or none is resting)."""
+        if self._model() is not None:
+            return 0.0
+        now = time.monotonic()
+        waits = [self.cool[m] - now for m in self._alive() if m in self.cool]
+        return max(0.0, min(waits)) if waits else 0.0
 
     def cost_usd(self) -> float:
         return 0.0
@@ -66,13 +83,15 @@ class GroqExtractor:
     # ---------------------------------------------------------- internals
     def _extract_group(self, items: list[tuple[str, Listing]]) -> list[ExtractionResult]:
         if self.exhausted:
-            return [ExtractionResult(k, None, "ai quota used up for today") for k, _ in items]
+            return [ExtractionResult(k, None, QUOTA) for k, _ in items]
         ids = {str(i + 1): key for i, (key, _) in enumerate(items)}
         prompt = "\n\n".join(f"=== Listing id={i + 1} ===\n{listing_prompt(l, self.char_limit)}"
                              for i, (_, l) in enumerate(items))
         status, results = self._call(prompt, len(items))
         if status == "quota":
-            return [ExtractionResult(k, None, "ai quota used up for today") for k, _ in items]
+            return [ExtractionResult(k, None, QUOTA) for k, _ in items]
+        if status == "rate_limited":
+            return [ExtractionResult(k, None, BUSY) for k, _ in items]
         if status != "ok":
             self.failed_batches += 1
             return [ExtractionResult(k, None, f"api error: {status}") for k, _ in items]
@@ -84,11 +103,27 @@ class GroqExtractor:
         return [ExtractionResult(key, by_id.get(i), None if i in by_id else "missing from AI answer")
                 for i, key in ids.items()]
 
+    def _alive(self) -> list[str]:
+        return [m for m in self.models if m not in self.dead and self.used[m] < self.max_requests_per_model]
+
     def _model(self) -> Optional[str]:
-        for m in self.models:
-            if m not in self.dead and self.used[m] < self.max_requests_per_model:
+        now = time.monotonic()
+        for m in self._alive():
+            if self.cool.get(m, 0.0) <= now:
                 return m
         return None
+
+    def _rate_limited(self, model: str, wait: float) -> None:
+        """A per-minute 429: wait a little; after three in a row rest this model so the next reader gets the work."""
+        self.used[model] = max(0, self.used[model] - 1)   # a refused request used none of the day's allowance
+        n = self.strikes[model] = self.strikes.get(model, 0) + 1
+        if n >= 3:
+            self.strikes[model] = 0
+            self.cool[model] = time.monotonic() + self.cooldown_seconds
+            log.info("%s %s: still rate limited; resting it for %.0fs and moving on", self.label, model, self.cooldown_seconds)
+        else:
+            log.info("%s %s: per-minute limit, waiting %.0fs", self.label, model, wait)
+            self.sleep(wait)
 
     def _pace(self) -> None:
         wait = self._last + self.min_interval - time.monotonic()
@@ -116,7 +151,7 @@ class GroqExtractor:
         while True:
             model = self._model()
             if model is None:
-                return "quota", []
+                return ("rate_limited" if self._alive() else "quota"), []
             attempts += 1
             if attempts > 6:
                 return "too many retries", []
@@ -131,6 +166,7 @@ class GroqExtractor:
                 self.sleep(10)
                 continue
             if r.status_code == 200:
+                self.strikes[model] = 0
                 return self._parse(r.json())
             msg = _message(r)
             if "daily free allocation" in msg.lower():   # Cloudflare: the day's free neurons are used up
@@ -143,9 +179,7 @@ class GroqExtractor:
                     log.info("%s %s: free quota used up; trying next model", self.label, model)
                     self.dead.add(model)
                 else:
-                    delay = min(_retry_after(r) or 30.0, 90.0)
-                    log.info("%s %s: per-minute limit, waiting %.0fs", self.label, model, delay)
-                    self.sleep(delay)
+                    self._rate_limited(model, min(_retry_after(r) or 20.0, 45.0))
                 continue
             if r.status_code in (401, 402, 403):
                 log.error("%s: key or plan refused (%s): %s", self.label, r.status_code, msg[:150])
@@ -162,7 +196,8 @@ class GroqExtractor:
                 self.schema_mode = nxt
                 continue
             if r.status_code >= 500:
-                self.sleep(15)
+                self.used[model] = max(0, self.used[model] - 1)
+                self._rate_limited(model, 15.0)   # a flaky provider is treated like a busy one
                 continue
             return f"http {r.status_code}: {msg[:150]}", []
 
@@ -213,16 +248,22 @@ class OpenRouterExtractor(GroqExtractor):
 
 
 class FallbackExtractor:
-    """Reads with the first reader; whatever it could not read because its daily quota ended goes to the next."""
+    """Reads with the first reader; whatever it could not read (daily quota used up, rate limited, or an API
+    error) goes to the next reader. If every reader is only resting after rate limits, waits for the first one
+    to come back instead of giving up, so a busy minute does not end the day's reading."""
 
-    def __init__(self, readers: list):
+    max_rounds = 3
+
+    def __init__(self, readers: list, sleep=time.sleep):
         self.readers = readers
         self.batch_size = readers[0].batch_size
         self.counts: dict[str, int] = {}   # listings each reader read successfully
+        self.sleep = sleep
+        self.dry_batches = 0               # consecutive batches in which nothing could be read
 
     @property
     def exhausted(self) -> bool:
-        return all(r.exhausted for r in self.readers)
+        return all(r.exhausted for r in self.readers) or self.dry_batches >= 4
 
     @property
     def requests(self) -> int:
@@ -231,23 +272,38 @@ class FallbackExtractor:
     def cost_usd(self) -> float:
         return sum(r.cost_usd() for r in self.readers)
 
+    def _resting(self) -> float:
+        waits = [w for r in self.readers if not r.exhausted and (w := getattr(r, "retry_in", lambda: 0.0)()) > 0]
+        return min(waits) if waits else 0.0
+
     def extract_batch(self, items):
         results = {}
         todo = list(items)
-        for reader in self.readers:
-            if not todo or reader.exhausted:
-                continue
-            leftover = []
-            label = getattr(reader, "label", "gemini")
-            for res, item in zip(reader.extract_batch(todo), todo):
-                if res.data is None and res.error == "ai quota used up for today":
-                    leftover.append(item)
-                elif res.data is not None:
-                    self.counts[label] = self.counts.get(label, 0) + 1
-                results[res.key] = res
-            todo = leftover
-        for key, _ in todo:   # nobody could read these today
-            results[key] = ExtractionResult(key, None, "ai quota used up for today")
+        for round_no in range(self.max_rounds):
+            for reader in self.readers:
+                if not todo:
+                    break
+                if reader.exhausted:
+                    continue
+                leftover = []
+                label = getattr(reader, "label", "gemini")
+                for res, item in zip(reader.extract_batch(todo), todo):
+                    if res.data is None and res.error != "model declined":
+                        leftover.append(item)
+                        results[res.key] = res        # keep the reason in case nobody can read it
+                    else:
+                        if res.data is not None:
+                            self.counts[label] = self.counts.get(label, 0) + 1
+                        results[res.key] = res
+                todo = leftover
+            wait = self._resting() if todo else 0.0
+            if not todo or wait <= 0 or round_no == self.max_rounds - 1:
+                break
+            self.sleep(min(wait + 1, 150.0))
+        for key, _ in todo:   # nobody could read these just now
+            results.setdefault(key, ExtractionResult(key, None, QUOTA))
+        done = sum(1 for r in results.values() if r.data is not None)
+        self.dry_batches = 0 if done else self.dry_batches + 1
         return [results[key] for key, _ in items]
 
 

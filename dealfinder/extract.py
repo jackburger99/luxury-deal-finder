@@ -21,7 +21,7 @@ log = logging.getLogger(__name__)
 PRICE_IN, PRICE_OUT = 0.10, 0.50
 
 ITEM_TYPES = ["oxford", "derby", "loafer", "monk_strap", "boot", "sneaker", "sandal_or_slipper", "other_shoe",
-              "suit", "blazer_or_jacket", "trousers", "jeans_or_chinos", "dress_shirt", "casual_shirt", "belt",
+              "suit", "blazer_or_jacket", "trousers", "shorts", "jeans_or_chinos", "dress_shirt", "casual_shirt", "belt",
               "briefcase", "holdall_weekender", "tote", "messenger", "backpack", "crossbody", "belt_bag",
               "toiletry_bag", "small_leather_goods", "other_bag", "other"]
 MATERIALS = ["leather", "suede", "exotic_leather", "canvas", "nylon", "wool", "cotton", "linen", "silk",
@@ -104,6 +104,9 @@ Measurements in inches (e.g. "pit to pit 23") are not sizes; mention them in con
 
 Brand is the maker of the item, never the shop selling it: an Il Bisonte bag sold by Drake's has brand
 "Il Bisonte"; an Epperson bag sold by Drake's has brand "Epperson Mountaineering".
+
+Shorts (any garment ending above the knee: "short", "shorts", Bermuda, swim or board shorts) are item_type
+"shorts", never "trousers", whatever the title's other words say.
 
 Mark is_relevant false for women's items, lots, replicas or "inspired" items, and anything that is not a
 single item of the requested type (a shoe-tree, a belt buckle alone, a garment bag sold alone, a blazer

@@ -181,3 +181,10 @@ def test_rotation_covers_everything(tmp_path):
         seen.update((b.name, c, q) for b, c, q in s.rotating_pairs(30))
     assert len(seen) == n
     db.close()
+
+
+def test_shorts_are_not_trousers():
+    from dealfinder.prefilter import is_shorts
+    assert is_shorts("Alexander McQueen Logo Tape Short Black")
+    assert is_shorts("Brioni Bermuda shorts") and is_shorts("Loro Piana swim trunks")
+    assert not is_shorts("Charvet short sleeve shirt") and not is_shorts("Kiton black wool trousers")
