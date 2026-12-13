@@ -26,13 +26,27 @@ jobs:
     outputs:
       go: ${{ steps.g.outputs.go }}
     steps:
+      # Decide by WHICH schedule entry fired, not by the clock when the job starts, because GitHub often
+      # starts scheduled runs late (sometimes hours). Each entry's planned UTC time is converted to New York
+      # time for today's date; only the entry that lands in the 4 am hour goes on, so it is still once a day.
       - id: g
+        env:
+          EVENT: ${{ github.event_name }}
+          CRON: ${{ github.event.schedule }}
         run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ] || [ "$(TZ=America/New_York date +%H)" = "04" ]; then
-            echo "go=true" >> "$GITHUB_OUTPUT"
+          go=false
+          if [ "$EVENT" != "schedule" ]; then
+            go=true
           else
-            echo "go=false" >> "$GITHUB_OUTPUT"; echo "Not 4 am in New York; the other schedule entry covers it."
+            min_utc=$(echo "$CRON" | awk '{print $1}')
+            hour_utc=$(echo "$CRON" | awk '{print $2}')
+            planned="$(date -u +%F) $(printf '%02d:%02d' "$hour_utc" "$min_utc") UTC"
+            ny_hour=$(TZ=America/New_York date -d "$planned" +%H)
+            echo "Entry '$CRON' was planned for $planned, which is ${ny_hour}:xx in New York."
+            [ "$ny_hour" = "04" ] && go=true
           fi
+          echo "go=$go" >> "$GITHUB_OUTPUT"
+          [ "$go" = true ] || echo "Not the 4 am New York entry today; the other schedule entry covers it."
 
   run:
     needs: gate
