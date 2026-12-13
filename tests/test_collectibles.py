@@ -116,12 +116,14 @@ def test_photo_check_then_research_finds_an_underpriced_coin(tmp_path, monkeypat
 
 def test_judge_rules(tmp_path):
     coll = Collectibles(DB(str(tmp_path / "d.db")), conf())
-    good = {"verdict": "good_deal", "confidence": "medium", "value_low_usd": 500, "value_high_usd": 900}
+    good = {"verdict": "good_deal", "confidence": "medium", "value_low_usd": 500, "value_high_usd": 900,
+            "looked_up_online": True}
     assert coll.judge(good, 100, "ebay") == "bargain"
     assert coll.judge({**good, "confidence": "low"}, 100, "ebay") == "worth a look"
     assert coll.judge({**good, "legal_concern": "library stamp"}, 100, "ebay").startswith("skipped")
     assert coll.judge({**good, "authenticity": "likely_fake"}, 100, "ebay") == "likely fake"
-    assert coll.judge(good, 500, "ebay") == "good_deal"   # not enough margin for our own rule
+    assert coll.judge(good, 500, "ebay") == "good_deal"
+    assert coll.judge({**good, "looked_up_online": False}, 100, "ebay") == "worth a look"   # not enough margin for our own rule
 
 
 def test_missing_model_moves_to_next_and_quota_stops(tmp_path):
@@ -140,8 +142,11 @@ def test_missing_model_moves_to_next_and_quota_stops(tmp_path):
 
 def test_search_refused_goes_on_without_it():
     c = conf()
-    sess = FakeSession([Resp(429, {"error": {"message": "Quota exceeded for metric search_grounding, limit: 0"}}),
-                        gemini({"identified_as": "x"})])
+    refused = Resp(429, {"error": {"message": "Quota exceeded for metric search_grounding, limit: 0"}})
+    sess = FakeSession([refused, gemini({"identified_as": "y"}), refused, gemini({"identified_as": "x"})])
     ai = CollectiblesAI(c, api_key="k", session=sess, sleep=lambda s: None)
+    ai.models = ["a", "b"]
+    assert ai.ask([{"text": "x"}], grounded=True)[0] == {"identified_as": "y"}     # search on model b instead
+    assert "/b:" in sess.urls[1] and sess.bodies[1]["tools"]
     obj, meta = ai.ask([{"text": "x"}], grounded=True)
-    assert obj == {"identified_as": "x"} and ai.search is False and "tools" not in sess.bodies[1]
+    assert obj == {"identified_as": "x"} and ai.search is False and "tools" not in sess.bodies[3]

@@ -92,7 +92,8 @@ def find_block(f: dict, page: bool = False) -> str:
         f"{e(CONF_WORDS.get(f.get('confidence'), 'unknown confidence'))}",
         f"AI thinks it is: {e(str(f.get('identified_as') or '')[:300])}",
     ]
-    comps = [c for c in f.get("comparables") or [] if isinstance(c, dict)][:3]
+    # Comparables are shown only when they came from a Google Search; from memory they may be made up.
+    comps = [c for c in f.get("comparables") or [] if isinstance(c, dict)][:3] if f.get("looked_up_online") else []
     if comps:
         lines.append("Sold comparables: " + "; ".join(
             f"{e(str(c.get('venue') or ''))} {e(str(c.get('date') or ''))} {money(c.get('price_usd'))}"

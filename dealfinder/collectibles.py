@@ -219,6 +219,7 @@ class CollectiblesAI:
         self.requests = 0
         self.searches = 0
         self._images: dict[str, Optional[dict]] = {}
+        self.no_search: set[str] = set()   # models whose free allowance has no Google Search lookups
 
     def image_part(self, url: str) -> Optional[dict]:
         if url in self._images:
@@ -240,7 +241,10 @@ class CollectiblesAI:
             live = [m for m in self.models if m not in self.dead]
             if not live:
                 raise OutOfQuota()
-            model = live[0]
+            searchable = [m for m in live if m not in self.no_search]
+            if grounded and self.search and not searchable:
+                self.search = False
+            model = searchable[0] if grounded and self.search else live[0]
             wait = self._last + self.gap - time.monotonic()
             if wait > 0:
                 self.sleep(wait)
@@ -287,11 +291,11 @@ class CollectiblesAI:
                 strikes = getattr(self, "_strikes", 0) + 1
                 self._strikes = strikes
                 log.info("collectibles: %s busy (%s)", model, msg[:300])
-                if use_search and ("limit: 0" in low or "ground" in low or "search" in low or strikes >= 3):
-                    # Google Search lookups are not in this key's free allowance (or keep being refused):
-                    # go on with the AI's own knowledge; the email says when no online lookup was made.
-                    log.warning("collectibles: Google Search lookups not available (%s); going on without them", msg[:200])
-                    self.search = False
+                if use_search and ("limit: 0" in low or "ground" in low or "search" in low or strikes >= 2):
+                    # Google Search lookups are not in this model's free allowance (or keep being refused): try them
+                    # on the next model; when none has them, go on with the AI's own knowledge (the email says so).
+                    log.warning("collectibles: Google Search lookups refused on %s; trying another model", model)
+                    self.no_search.add(model)
                     self._strikes = 0
                     continue
                 if strikes >= 4:
@@ -552,7 +556,8 @@ class Collectibles:
         low, high = _num(res.get("value_low_usd")), _num(res.get("value_high_usd"))
         ratio = float(self.conf.get("min_value_to_cost", 1.6))
         if res.get("verdict") == "good_deal" and res.get("confidence") in ("medium", "high") and low >= cost * ratio:
-            return "bargain"
+            # Without an online price lookup the value rests on the AI's memory, so it is never called a bargain.
+            return "bargain" if res.get("looked_up_online") else "worth a look"
         if res.get("verdict") in ("good_deal", "unsure") and (low + high) / 2 >= cost * ratio:
             return "worth a look"
         return res.get("verdict") or "unsure"
