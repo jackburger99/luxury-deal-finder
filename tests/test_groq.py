@@ -176,3 +176,38 @@ def test_all_readers_resting_waits_then_reads():
         import time as real
         g.time = real
     assert out[0].data and waits and not fb.exhausted
+
+
+def test_openai_stops_on_used_up_credit_and_on_its_caps():
+    from dealfinder.groq import OpenAIExtractor
+    out_of_credit = Resp(429, {"error": {"message": "You exceeded your current quota, please check your plan and "
+                                                    "billing details.", "code": "insufficient_quota"}})
+    s = FakeSession([out_of_credit])
+    ex = OpenAIExtractor(["m"], api_key="k", session=s, sleep=lambda x: None, min_interval=0)
+    assert ex.extract_batch(items(1))[0].data is None and ex.exhausted and len(s.bodies) == 1
+
+    big = ok([rec(1)])
+    big._body["usage"] = {"prompt_tokens": 2_000_000, "completion_tokens": 0}   # $0.20 at $0.10 per million
+    s = FakeSession([big, ok([rec(1)])])
+    ex = OpenAIExtractor(["m"], api_key="k", session=s, sleep=lambda x: None, min_interval=0, run_cap_usd=0.15)
+    assert ex.extract_batch(items(1))[0].data and ex.exhausted and abs(ex.cost_usd() - 0.2) < 1e-9
+    assert ex.extract_batch(items(1))[0].data is None and len(s.bodies) == 1
+    ex2 = OpenAIExtractor(["m"], api_key="k", session=FakeSession([]), sleep=lambda x: None, month_cap_usd=5)
+    ex2.month_spent_usd = 5.0
+    assert ex2.exhausted
+
+
+def test_upstream_busy_free_model_moves_on_without_waiting():
+    waits = []
+    busy = Resp(429, {"error": {"message": "Provider returned error",
+                                "metadata": {"raw": "x:free is temporarily rate-limited upstream."}}})
+    s = FakeSession([busy, ok([rec(1)])])
+    ex = OpenRouterExtractor(["a:free", "b:free"], api_key="k", session=s, sleep=waits.append, min_interval=0)
+    assert ex.extract_batch(items(1))[0].data and s.bodies[1]["model"] == "b:free" and not waits
+
+
+def test_groq_billing_link_in_minute_limit_is_not_used_up_credit():
+    rpm = Resp(429, {"error": {"message": "Rate limit reached on tokens per minute (TPM). Need more tokens? "
+                                          "Upgrade at https://console.groq.com/settings/billing"}})
+    ex, s = groq([rpm, ok([rec(1)])])
+    assert ex.extract_batch(items(1))[0].data and not ex.exhausted

@@ -22,7 +22,7 @@ PRICE_IN, PRICE_OUT = 0.10, 0.50
 
 ITEM_TYPES = ["oxford", "derby", "loafer", "monk_strap", "boot", "sneaker", "sandal_or_slipper", "other_shoe",
               "suit", "blazer_or_jacket", "trousers", "shorts", "jeans_or_chinos", "dress_shirt", "casual_shirt", "belt",
-              "briefcase", "holdall_weekender", "tote", "messenger", "backpack", "crossbody", "belt_bag",
+              "briefcase", "holdall_weekender", "tote", "messenger", "backpack", "crossbody", "handbag_or_purse", "belt_bag",
               "toiletry_bag", "small_leather_goods", "other_bag", "other"]
 MATERIALS = ["leather", "suede", "exotic_leather", "canvas", "nylon", "wool", "cotton", "linen", "silk",
              "synthetic", "mixed", "other", "unknown"]
@@ -48,7 +48,9 @@ TOOL = {
             "primary_color": {"type": "string", "description": "One lowercase word: black, white, navy, grey, brown, burgundy, blue, green, tan, cream, other."},
             "item_type": {"type": "string", "enum": ITEM_TYPES,
                           "description": "What the item actually is. A wash bag/dopp kit is toiletry_bag; a "
-                                         "wallet, card holder or pouch is small_leather_goods."},
+                                         "wallet, card holder or pouch is small_leather_goods. A women's handbag, "
+                                         "purse, shoulder bag, clutch, top-handle bag or women's crossbody is "
+                                         "handbag_or_purse; a men's crossbody, sling or messenger is messenger."},
             "main_material": {"type": "string", "enum": MATERIALS,
                               "description": "What most of the item is made of. A canvas or nylon bag with leather "
                                              "trim is canvas/nylon, not leather. Calfskin, cordovan, bridle = leather."},

@@ -56,6 +56,8 @@ class GroqExtractor:
         self._last = 0.0
         self.requests = 0
         self.failed_batches = 0
+        self.extra_body: dict[str, Any] = {}
+        self.tokens_per_listing, self.tokens_base = 700, 1500   # answer room; more for models that think first
 
     @property
     def exhausted(self) -> bool:
@@ -137,9 +139,10 @@ class GroqExtractor:
 
     def _body(self, model: str, prompt: str, n: int) -> dict:
         system = f"{SYSTEM}\n\n{BATCH_RULES}"
-        body: dict[str, Any] = {"model": model, "temperature": 0, self.token_param: 700 * n + 1500}
-        if model.startswith("openai/gpt-oss"):
+        body: dict[str, Any] = {"model": model, "temperature": 0, self.token_param: self.tokens_per_listing * n + self.tokens_base}
+        if "gpt-oss" in model:
             body["reasoning_effort"] = "low"
+        body.update(self.extra_body)
         if self.schema_mode == "json_schema":
             body["response_format"] = {"type": "json_schema",
                                        "json_schema": {"name": "listings", "schema": self._schema}}
@@ -177,9 +180,21 @@ class GroqExtractor:
                 log.info("%s %s: free quota used up; trying next model", self.label, model)
                 self.dead.add(model)
                 continue
+            low = msg.lower() + " " + r.text[:600].lower()
+            if r.status_code in (402, 429) and any(w in low for w in ("insufficient_quota", "credit_balance",
+                                                                       "exceeded your current quota", "billing_hard_limit")):
+                log.info("%s: credit used up or billing needed; stopping it for today", self.label)
+                self.dead.update(self.models)
+                return "quota", []
+            if r.status_code == 429 and "upstream" in low:
+                # A free model that is busy for everyone (OpenRouter's shared pool): try the next model now
+                # instead of waiting; this one rests a while.
+                self.used[model] = max(0, self.used[model] - 1)
+                self.cool[model] = time.monotonic() + self.cooldown_seconds
+                log.info("%s %s: busy for all users right now; trying the next model", self.label, model)
+                continue
             if r.status_code == 429:
-                low = msg.lower()
-                if any(w in low for w in ("per day", "(tpd)", "(rpd)", "per month", "monthly", "quota exceeded")):
+                if any(w in low for w in ("per day", "per-day", "(tpd)", "(rpd)", "per month", "monthly", "quota exceeded")):
                     log.info("%s %s: free quota used up; trying next model", self.label, model)
                     self.dead.add(model)
                 else:
@@ -249,6 +264,41 @@ class OpenRouterExtractor(GroqExtractor):
 
     label, key_env, start_mode = "openrouter", "OPENROUTER_API_KEY", "prompt"
     api_url, token_param = "https://openrouter.ai/api/v1/chat/completions", "max_tokens"
+
+
+class OpenAIExtractor(GroqExtractor):
+    """OpenAI's API, paid from monthly API credit (for example the credit that comes with ChatGPT Pro).
+    Used only when OPENAI_API_KEY is set. Two spending caps keep it inside the credit: one per run and one per
+    calendar month (the month's spend so far is kept in the database). Any 'out of credit' or billing answer stops
+    it for the day; it never retries those."""
+
+    label, key_env, api_url, token_param = "openai", "OPENAI_API_KEY", "https://api.openai.com/v1/chat/completions", "max_completion_tokens"
+    start_mode = "json_schema"
+
+    def __init__(self, models, *, price_in: float = 0.10, price_out: float = 0.50, run_cap_usd: float = 1.0,
+                 month_cap_usd: float = 20.0, **kw):
+        super().__init__(models, **kw)
+        self.price_in, self.price_out = price_in, price_out   # USD per million tokens
+        self.run_cap_usd, self.month_cap_usd = run_cap_usd, month_cap_usd
+        self.spent_usd = 0.0          # this run
+        self.month_spent_usd = 0.0    # earlier runs this month (set from the database by main)
+
+    @property
+    def exhausted(self) -> bool:
+        if self.spent_usd >= self.run_cap_usd or self.month_spent_usd + self.spent_usd >= self.month_cap_usd:
+            return True
+        return super().exhausted
+
+    def _model(self):
+        return None if self.exhausted else super()._model()
+
+    def cost_usd(self) -> float:
+        return round(self.spent_usd, 4)
+
+    def _parse(self, data: dict):
+        u = data.get("usage") or {}
+        self.spent_usd += (u.get("prompt_tokens", 0) * self.price_in + u.get("completion_tokens", 0) * self.price_out) / 1e6
+        return GroqExtractor._parse(data)
 
 
 class FallbackExtractor:

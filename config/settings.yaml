@@ -45,12 +45,21 @@ categories:
     allowed_item_types: [belt]
     allowed_materials: [leather, suede, exotic_leather]
   bag:
-    label: Leather bag
+    label: Men's leather bag
     queries: [leather bag]
+    # eBay searches look only in its Men's Bags (52357) and Luggage (16080) categories, so women's handbags never come back.
+    ebay_category_ids: "52357,16080"
     required_color: null
     price_usd: [150, 40000]
-    # Real bags only: no wash bags/dopp kits, belt bags, wallets or pouches; leather, not canvas or nylon.
-    allowed_item_types: [briefcase, holdall_weekender, tote, messenger, backpack, crossbody]
+    # Men's bags only: briefcases, messengers, weekenders/duffels, backpacks, totes. No purses, handbags, shoulder
+    # bags, clutches or women's crossbody bags; no wash bags/dopp kits, belt bags, wallets or pouches; leather only.
+    allowed_item_types: [briefcase, holdall_weekender, tote, messenger, backpack]
+    # Title words that mean a women's bag; such listings are dropped before any AI reading.
+    exclude_title_words: [purse, purses, handbag, handbags, clutch, wristlet, hobo, pochette, baguette, peekaboo,
+                          birkin, constance, evelyne, lindy, picotin, speedy, neverfull, lady dior, marmont,
+                          jackie, dionysus, horsebit 1955, loulou, sac de jour, kate bag, galleria, re edition,
+                          antigona, rockstud, jodie, margaux, luggage tote, mini bag, micro bag, chain bag,
+                          bucket bag, crossbody purse, crossbody handbag]
     allowed_materials: [leather, suede, exotic_leather]
     require_handmade: false       # true = only bags the listing calls handmade, hand-stitched or bespoke
 
@@ -119,39 +128,51 @@ ai:
     batch_size: 8                 # listings per AI request; 8 x ~900 requests = ~7,000 listings/day
     max_requests_per_model_per_day: 450   # free tier is about 500/day per model; keeps a margin
     min_seconds_between_requests: 6       # free tier allows a few requests per minute
+  openai:
+    # Off: OpenAI's API is paid (ChatGPT Plus includes no API credit). If it is ever turned on with an
+    # OPENAI_API_KEY that has prepaid API credit, two caps keep it small. Credit used up = stops for the day.
+    enabled: false
+    models: [gpt-6-luna]          # cheapest current OpenAI text model (Dec 2026: $0.10 in / $0.50 out per 1M tokens)
+    usd_per_million_input: 0.10
+    usd_per_million_output: 0.50
+    max_usd_per_run: 1.00         # about 5,000+ listings
+    max_usd_per_month: 20.00
+    batch_size: 8
+    description_char_limit: 2500
   cloudflare:
-    # Backup reader after Gemini, only if CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID are set. Free allowance:
-    # 10,000 "neurons" a day for the whole account (about 500 listings with these settings); resets 00:00 UTC.
-    models: ["@cf/google/gemma-4-26b-a4b-it", "@cf/meta/llama-3.1-8b-instruct-fp8-fast"]
+    # Free reader after OpenAI, only if CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID are set. Free allowance:
+    # 10,000 "neurons" a day for the whole account; gpt-oss-20b uses about 75 per request of 4 (~500 listings a day).
+    # (Gemma 4 here spends its whole answer thinking and returns nothing, so it is not used.)
+    models: ["@cf/openai/gpt-oss-20b"]
     batch_size: 4
     description_char_limit: 1500
     max_requests_per_model_per_day: 150
     min_seconds_between_requests: 3
   mistral:
-    # Backup reader after Cloudflare, only if MISTRAL_API_KEY is set. Mistral's free API limits are only shown in its
-    # admin panel (admin.mistral.ai > API > Rate limits), so the pace is cautious; a refusal just drops it.
+    # Mistral's API no longer has a free plan (Dec 2026: free accounts get HTTP 402 until paid credits are added),
+    # so this is only used if a MISTRAL_API_KEY is set on a paid account.
     models: [mistral-small-latest]
     batch_size: 8
     description_char_limit: 2500
     max_requests_per_model_per_day: 400
     min_seconds_between_requests: 3
   openrouter:
-    # Backup reader after Mistral, only if OPENROUTER_API_KEY is set. Its free models share ONE allowance of
-    # 50 requests a day, so the cap is per model: 2 models x 22 = 44. Free model names change; a missing one is skipped.
-    models: [google/gemma-4-31b-it:free, nvidia/nemotron-3.5-super-vl:free]
+    # Free reader, only if OPENROUTER_API_KEY is set. Its free models share ONE allowance of 50 requests a day
+    # (8 listings each, ~400 listings). Gemma here is often busy for everyone, so Nemotron goes first.
+    models: ["nvidia/nemotron-3.5-super-vl:free", "google/gemma-4-31b-it:free"]
     batch_size: 8
     description_char_limit: 2500
-    max_requests_per_model_per_day: 22
+    max_requests_per_model_per_day: 25
     min_seconds_between_requests: 4
   groq:
     # Backup reader after OpenRouter, used only after Gemini's daily quota is used up, and only if GROQ_API_KEY is set.
-    # Groq's free tier is small (per model: 8,000 tokens/minute, 200,000 tokens/day), so it adds ~150 listings
-    # a day per model. Each model has its own allowance.
+    # Groq's free tier is small (per model: 8,000 tokens/minute, 200,000 tokens/day). A request of 4 uses about
+    # 3,500 tokens, so ~50 requests (~200 listings) a day per model. Each model has its own allowance.
     models: [openai/gpt-oss-120b, openai/gpt-oss-20b]
     batch_size: 4
     description_char_limit: 1200
-    max_requests_per_model_per_day: 35
-    min_seconds_between_requests: 45
+    max_requests_per_model_per_day: 50
+    min_seconds_between_requests: 30
   anthropic:
     model: claude-haiku-5-5
     max_concurrency: 6

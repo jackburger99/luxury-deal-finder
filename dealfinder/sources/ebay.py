@@ -153,6 +153,8 @@ class EbaySource(Source):
             ]
             for p in passes:
                 params = {"q": f"{brand.name} {query}", "limit": limit, **p}
+                if self.cfg.category(cat).get("ebay_category_ids"):
+                    params["category_ids"] = str(self.cfg.category(cat)["ebay_category_ids"])
                 try:
                     data = self._get("/buy/browse/v1/item_summary/search", params)
                 except Exception as e:  # keep going on one bad query

@@ -73,6 +73,10 @@ def prefilter(l: Listing, price_usd: Optional[float], cfg: Config) -> PrefilterR
     if cat in ("trousers", "suit") and is_shorts(l.title):
         return PrefilterResult(False, "shorts are not trousers")
 
+    for kw in cfg.category(cat).get("exclude_title_words") or []:
+        if contains_phrase(title_n, kw):
+            return PrefilterResult(False, f"{cat}: {kw}")
+
     lo, hi = cfg.category(cat)["price_usd"]
     # Sold records are kept even if outside the range only when they are inside it; same rule.
     if not (lo <= price_usd <= hi):

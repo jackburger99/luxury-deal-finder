@@ -14,6 +14,7 @@ import os
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Iterable, Optional
 
@@ -24,7 +25,9 @@ from .db import DB, now_iso
 from .extract import Extractor
 from .models import CATEGORIES, Listing, condition_rank
 from .notify import email_configured, send_email
-from .prefilter import is_shorts, prefilter, to_usd
+from .prefilter import guess_category, is_shorts, prefilter, to_usd
+from .titlesize import clearly_wrong_size
+from .textnorm import contains_phrase, normalize
 from .report import render_email, render_html
 from .sizes import evaluate as evaluate_size
 from .sources.base import Source
@@ -106,7 +109,8 @@ def _enrich(sources: dict[str, Source], l: Listing) -> Listing:
 def read_new_listings(cfg: Config, db: DB, extractor: Extractor, sources: dict[str, Source], stats: dict,
                       deadline: Optional[float] = None) -> None:
     ai = cfg.settings.get("ai", {})
-    rows = db.pending_extraction(int(ai.get("max_listings_per_run", 4000)))
+    limit = int(ai.get("max_listings_per_run", 4000))
+    rows = _recheck_pending(cfg, db, db.pending_extraction(limit * 4), stats)[:limit]
     log.info("AI reading up to %d new listings", len(rows))
     progress.ai_total(len(rows))
     progress.note("AI reading listings")
@@ -140,6 +144,58 @@ def read_new_listings(cfg: Config, db: DB, extractor: Extractor, sources: dict[s
                     _store_extraction(cfg, db, res.key, lookup[res.key], res.data)
                 db.commit()
     db.commit()
+
+
+def _recheck_pending(cfg: Config, db: DB, rows: list, stats: dict) -> list:
+    """Get the waiting listings ready for the AI, newest first:
+    * listings filtered under older rules are checked again under today's rules, and auctions that have already
+      ended are dropped, so no free AI read goes to a listing that can't become a deal;
+    * the rest are put in order: listings seen in the last day whose title doesn't rule out the size come first,
+      then ones whose title states a size that doesn't fit, then older ones. Those later ones are still read
+      when there is room, because they are price comparisons for every size."""
+    now = datetime.now(timezone.utc)
+    recent = (now - timedelta(hours=20)).isoformat()
+    ranked, dropped, ended = [], 0, 0
+    for n, r in enumerate(rows):
+        try:
+            l = Listing(**json.loads(r["payload"]))
+        except (TypeError, ValueError):
+            ranked.append(((2, n), r))
+            continue
+        res = prefilter(l, r["price_usd"], cfg)
+        if not res.ok:
+            db.mark_rejected(r["key"], res.reason)
+            dropped += 1
+            continue
+        if l.is_auction and l.end_time:
+            try:
+                end = datetime.fromisoformat(str(l.end_time).replace("Z", "+00:00"))
+                if end.tzinfo is None:
+                    end = end.replace(tzinfo=timezone.utc)
+            except ValueError:
+                end = None
+            if end is not None and end < now:
+                db.mark_rejected(r["key"], "auction ended before it was read")
+                ended += 1
+                continue
+        cat = l.category_hint or guess_category(l.title)
+        if (r["last_seen"] or "") < recent:
+            rank = 2
+        elif not l.sold and clearly_wrong_size(l.title, cat, cfg.sizes):
+            rank = 1
+        else:
+            rank = 0
+        ranked.append(((rank, n), r))
+    if dropped or ended:
+        db.commit()
+        log.info("before AI reading: %d waiting listings fail today's pre-filter, %d auctions already ended; "
+                 "both dropped", dropped, ended)
+    stats["prefiltered_waiting"] = dropped
+    stats["ended_auctions_dropped"] = ended
+    ranked.sort(key=lambda x: x[0])
+    counts = [sum(1 for (k, _), _ in ranked if k == i) for i in range(3)]
+    log.info("waiting to be read: %d may fit, %d title says wrong size, %d not seen in the last day", *counts)
+    return [r for _, r in ranked]
 
 
 def _store_extraction(cfg: Config, db: DB, key: str, l: Listing, ex: dict) -> None:
@@ -199,6 +255,12 @@ def find_deals(cfg: Config, db: DB, run_started: str) -> tuple[list[dict], list[
         cat = row["category"]
         if cat in ("trousers", "suit") and (row["item_type"] == "shorts" or is_shorts(row["title"])):
             continue   # shorts read as trousers on an earlier run
+        crules = cfg.category(cat)
+        if crules.get("allowed_item_types") and row["item_type"] not in crules["allowed_item_types"]:
+            continue   # read on an earlier run under older rules (e.g. a women's crossbody bag)
+        title_n = normalize(row["title"] or "")
+        if any(contains_phrase(title_n, w) for w in crules.get("exclude_title_words") or []):
+            continue
         want_color = cfg.category(cat).get("required_color")
         if want_color and want_color not in (row["color"] or ""):
             continue
@@ -328,7 +390,7 @@ def make_extractor(cfg: Config) -> Extractor:
                                int(a.get("max_concurrency", 6)))
     from .gemini import GeminiExtractor
     g = ai.get("gemini", {})
-    readers = []   # order of use: Gemini, Cloudflare, Mistral, OpenRouter, Groq; each only if its key is set
+    readers = []   # order of use: Gemini, OpenAI, Cloudflare, Mistral, OpenRouter, Groq; each only if its key is set
     # Without GEMINI_API_KEY Gemini is simply left out (manual test runs are started that way, so they cannot
     # spend the Gemini daily quota the scheduled run needs).
     if os.environ.get("GEMINI_API_KEY"):
@@ -341,21 +403,36 @@ def make_extractor(cfg: Config) -> Extractor:
         ))
     else:
         log.info("GEMINI_API_KEY not set: Gemini is not used in this run")
-    from .groq import CloudflareExtractor, FallbackExtractor, GroqExtractor, MistralExtractor, OpenRouterExtractor
-    for cls, name, models, batch, chars, cap, gap in (
-            (CloudflareExtractor, "cloudflare", ["@cf/google/gemma-4-26b-a4b-it", "@cf/meta/llama-3.1-8b-instruct-fp8-fast"],
-             4, 1500, 150, 3),
-            (MistralExtractor, "mistral", ["mistral-small-latest"], 8, 2500, 400, 3),
-            (OpenRouterExtractor, "openrouter", ["google/gemma-4-31b-it:free", "nvidia/nemotron-3.5-super-vl:free"],
-             8, 2500, 22, 4),
-            (GroqExtractor, "groq", ["openai/gpt-oss-120b", "openai/gpt-oss-20b"], 4, 1200, 35, 45)):
-        if os.environ.get(cls.key_env) and all(os.environ.get(e) for e in getattr(cls, "also_env", ())):
-            q = ai.get(name, {})
-            readers.append(cls(
-                q.get("models", models), batch_size=int(q.get("batch_size", batch)),
+    from .groq import (CloudflareExtractor, FallbackExtractor, GroqExtractor, MistralExtractor, OpenAIExtractor,
+                       OpenRouterExtractor)
+    # name, class, default models, batch, description chars, requests per model per day, seconds between requests
+    for name, cls, models, batch, chars, cap, gap in (
+            ("openai", OpenAIExtractor, ["gpt-6-luna"], 8, 2500, 2000, 1),
+            ("cloudflare", CloudflareExtractor, ["@cf/openai/gpt-oss-20b"], 4, 1500, 150, 3),
+            ("mistral", MistralExtractor, ["mistral-small-latest"], 8, 2500, 400, 3),
+            ("openrouter", OpenRouterExtractor, ["nvidia/nemotron-3.5-super-vl:free", "google/gemma-4-31b-it:free"],
+             8, 2500, 25, 4),
+            ("groq", GroqExtractor, ["openai/gpt-oss-120b", "openai/gpt-oss-20b"], 4, 1200, 50, 30)):
+        if not (os.environ.get(cls.key_env) and all(os.environ.get(e) for e in getattr(cls, "also_env", ()))):
+            continue
+        q = ai.get(name, {})
+        if q.get("enabled") is False:
+            continue
+        kw = {}
+        if cls is OpenAIExtractor:
+            kw = {"run_cap_usd": float(q.get("max_usd_per_run", 1.0)),
+                  "month_cap_usd": float(q.get("max_usd_per_month", 20.0)),
+                  "price_in": float(q.get("usd_per_million_input", 0.10)),
+                  "price_out": float(q.get("usd_per_million_output", 0.50))}
+        r = cls(q.get("models", models), batch_size=int(q.get("batch_size", batch)),
                 char_limit=int(q.get("description_char_limit", chars)),
                 max_requests_per_model=int(q.get("max_requests_per_model_per_day", cap)),
-                min_interval=float(q.get("min_seconds_between_requests", gap))))
+                min_interval=float(q.get("min_seconds_between_requests", gap)), **kw)
+        if name == "openrouter":
+            # Its free models think before answering; give them room and ask for little thinking.
+            r.tokens_per_listing, r.tokens_base = 1200, 3000
+            r.extra_body = {"reasoning": {"effort": "low"}}
+        readers.append(r)
     if not readers:
         raise KeyError("GEMINI_API_KEY (or another AI key)")
     return FallbackExtractor(readers) if len(readers) > 1 else readers[0]
@@ -377,11 +454,23 @@ def main(argv: list[str] | None = None) -> int:
         log.error("%s is not set (see README: AI key)", e)
         return 2
     db = DB(args.db)
+    openai = next((r for r in getattr(extractor, "readers", [extractor]) if getattr(r, "label", "") == "openai"), None)
+    month_key = "openai_cents_" + datetime.now(timezone.utc).strftime("%Y-%m")
+    if openai is not None:
+        openai.month_spent_usd = db.rotation_offset(month_key) / 100.0
+        log.info("OpenAI credit used this month so far: $%.2f (cap $%.2f a month, $%.2f a run)",
+                 openai.month_spent_usd, openai.month_cap_usd, openai.run_cap_usd)
     names = args.sources.split(",") if args.sources else list(SOURCE_CLASSES)
     sources = [SOURCE_CLASSES[n.strip()](cfg, db) for n in names]
     try:
         stats = run(cfg, db, sources, extractor, Path(args.out), send=not args.no_email)
     finally:
+        if openai is not None:
+            try:
+                db.set_rotation_offset(month_key, int(round((openai.month_spent_usd + openai.spent_usd) * 100)))
+                db.commit()
+            except Exception as e:
+                log.warning("could not save OpenAI spend: %s", e)
         db.close()
     return 1 if stats.get("email_failed") else 0
 
