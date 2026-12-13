@@ -94,12 +94,16 @@ class GroqExtractor:
             return [ExtractionResult(k, None, BUSY) for k, _ in items]
         if status != "ok":
             self.failed_batches += 1
+            log.warning("%s: batch of %d not read (%s)%s", self.label, len(items), status,
+                        "; stopping it for today" if self.failed_batches >= 3 else "")
             return [ExtractionResult(k, None, f"api error: {status}") for k, _ in items]
         self.failed_batches = 0
         by_id = {}
         for r in results:
             if isinstance(r, dict) and str(r.get("id")) in ids and "is_relevant" in r:
                 by_id[str(r.pop("id"))] = r
+        if len(by_id) < len(ids):
+            log.info("%s: answer covered %d of %d listings", self.label, len(by_id), len(ids))
         return [ExtractionResult(key, by_id.get(i), None if i in by_id else "missing from AI answer")
                 for i, key in ids.items()]
 

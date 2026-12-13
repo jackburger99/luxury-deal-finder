@@ -3,16 +3,20 @@
   python -m dealfinder.probe                 # every enabled marketplace
   python -m dealfinder.probe grailed vinted  # just some
   python -m dealfinder.probe --ai            # list Gemini models for your key and read one sample listing
+  python -m dealfinder.probe --readers       # test the backup AI readers (Cloudflare, Mistral, OpenRouter, Groq)
 
 For each site it opens one results page and one listing (with the usual robots.txt
 checks and delays) and prints what it found. Nothing is saved."""
 from __future__ import annotations
 
 import argparse
+import json
+import os
 import sys
 
 from .config import load_config
 from .http import allowed_by_robots
+from .extract import listing_prompt
 from .models import Listing
 from .sources.marketplaces import Fetcher, fill, find_listing_links, looks_blocked, parse_listing
 
@@ -88,14 +92,107 @@ def probe_ai(cfg) -> None:
     print("Sample reading:", res.data if res.data else f"FAILED ({res.error})")
 
 
+def _samples() -> list[tuple[str, Listing]]:
+    rows = [
+        ("Edward Green Chelsea black calf oxford 10E", 420, "dress_shoes",
+         "Worn twice, excellent condition, original sole. UK 10 E fitting."),
+        ("Charvet white cotton dress shirt 16 35 French cuff", 95, "dress_shirt",
+         "Made in France. Collar 16, sleeve 35. Pre-owned, very good, no stains."),
+        ("Brioni navy wool suit 42R flat front trousers 34W", 650, "suit",
+         "Super 150s wool, jacket 42 regular, trousers 34 waist 30 inseam. New without tags."),
+        ("Hermes black leather belt 32mm reversible H buckle size 90", 380, "belt",
+         "Size 90 cm. Light marks on the buckle, leather good."),
+    ]
+    return [(f"test:{i}", Listing(source="test", source_id=str(i), url=f"https://example.com/{i}", title=t,
+                                  price=p, currency="USD", description=d, category_hint=c))
+            for i, (t, p, c, d) in enumerate(rows, 1)]
+
+
+def probe_readers(cfg) -> None:
+    """Send one small batch to every backup reader whose key is set (never Gemini) and print exactly what came
+    back, plus each service's free allowance where it reports one. Keys and account ids are never printed."""
+    import time
+    import requests
+    from .main import make_extractor
+    os.environ.pop("GEMINI_API_KEY", None)
+    try:
+        ex = make_extractor(cfg)
+    except KeyError:
+        print("No backup reader keys are set.")
+        return
+    readers = getattr(ex, "readers", [ex])
+    items = _samples()
+    for r in readers:
+        print(f"\n===== {r.label}: models {r.models}, batch {r.batch_size}, mode {r.schema_mode}")
+        if r.label == "openrouter":
+            try:
+                k = requests.get("https://openrouter.ai/api/v1/key", timeout=30,
+                                 headers={"Authorization": f"Bearer {r.api_key}"}).json().get("data") or {}
+                print("  free-model requests today:", k.get("free_model_daily_requests"), "| free tier:", k.get("is_free_tier"))
+                free = requests.get("https://openrouter.ai/api/v1/models", timeout=30).json().get("data") or []
+                free = [m for m in free if str(m.get("id", "")).endswith(":free")]
+                print(f"  {len(free)} free models now:")
+                for m in sorted(free, key=lambda m: -(m.get("context_length") or 0)):
+                    sp = m.get("supported_parameters") or []
+                    print(f"    {m['id']}  ctx={m.get('context_length')}  "
+                          f"json={'response_format' in sp}  schema={'structured_outputs' in sp}")
+            except Exception as e:   # diagnostics only
+                print("  could not read OpenRouter account info:", e)
+        if r.label == "cloudflare":
+            try:
+                acct = os.environ["CLOUDFLARE_ACCOUNT_ID"]
+                j = requests.get(f"https://api.cloudflare.com/client/v4/accounts/{acct}/ai/models/search",
+                                 params={"task": "Text Generation", "per_page": 100}, timeout=30,
+                                 headers={"Authorization": f"Bearer {r.api_key}"}).json()
+                names = sorted(m.get("name", "") for m in (j.get("result") or []))
+                print(f"  {len(names)} text models:", ", ".join(names))
+            except Exception as e:
+                print("  could not list Cloudflare models:", e)
+        for model in r.models:
+            for mode in dict.fromkeys([r.schema_mode, "prompt", "plain"]):
+                r.schema_mode = mode
+                prompt = "\n\n".join(f"=== Listing id={i + 1} ===\n{listing_prompt(l, r.char_limit)}"
+                                       for i, (_, l) in enumerate(items[:r.batch_size]))
+                t = time.monotonic()
+                try:
+                    resp = r.session.post(r.api_url, json=r._body(model, prompt, min(len(items), r.batch_size)),
+                                          timeout=180, headers={"Authorization": f"Bearer {r.api_key}"})
+                except requests.RequestException as e:
+                    print(f"  {model} [{mode}]: network error {e}")
+                    continue
+                secs = time.monotonic() - t
+                if resp.status_code != 200:
+                    try:
+                        err = json.dumps(resp.json())[:600]
+                    except ValueError:
+                        err = resp.text[:600]
+                    print(f"  {model} [{mode}]: HTTP {resp.status_code} in {secs:.0f}s retry-after={resp.headers.get('retry-after')}: {err}")
+                    continue
+                data = resp.json()
+                status, results = r._parse(data)
+                ch = (data.get("choices") or [{}])[0]
+                text = ((ch.get("message") or {}).get("content") or "")
+                ok = sum(1 for x in results if isinstance(x, dict) and "is_relevant" in x)
+                print(f"  {model} [{mode}]: HTTP 200 in {secs:.0f}s, parse={status}, listings read={ok}, "
+                      f"finish={ch.get('finish_reason')}, usage={data.get('usage')}")
+                print("    answer starts:", repr(text[:300]))
+                if status != "ok":
+                    print("    answer ends:", repr(text[-300:]))
+                time.sleep(4)
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("sites", nargs="*")
     ap.add_argument("--ai", action="store_true", help="check the Gemini key and models instead")
+    ap.add_argument("--readers", action="store_true", help="test every backup AI reader whose key is set")
     args = ap.parse_args(argv)
     cfg = load_config()
     if args.ai:
         probe_ai(cfg)
+        return 0
+    if args.readers:
+        probe_readers(cfg)
         return 0
     mk = cfg.marketplaces or {}
     for name, site in (mk.get("sites") or {}).items():
