@@ -254,6 +254,8 @@ def probe_collectibles(cfg) -> None:
     from .collectibles import Collectibles, CollectiblesAI, load_conf
     from .db import DB
     from .sources.ebay import EbaySource
+    import logging
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
     conf = load_conf()
     for c in conf["categories"].values():
         c["queries"] = c["queries"][:2]

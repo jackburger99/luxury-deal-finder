@@ -136,3 +136,12 @@ def test_missing_model_moves_to_next_and_quota_stops(tmp_path):
     from dealfinder.collectibles import OutOfQuota
     with pytest.raises(OutOfQuota):
         ai.ask([{"text": "x"}])
+
+
+def test_search_refused_goes_on_without_it():
+    c = conf()
+    sess = FakeSession([Resp(429, {"error": {"message": "Quota exceeded for metric search_grounding, limit: 0"}}),
+                        gemini({"identified_as": "x"})])
+    ai = CollectiblesAI(c, api_key="k", session=sess, sleep=lambda s: None)
+    obj, meta = ai.ask([{"text": "x"}], grounded=True)
+    assert obj == {"identified_as": "x"} and ai.search is False and "tools" not in sess.bodies[1]

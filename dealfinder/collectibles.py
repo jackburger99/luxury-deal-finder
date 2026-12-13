@@ -261,6 +261,7 @@ class CollectiblesAI:
                 self.sleep(10)
                 continue
             if r.status_code == 200:
+                self._strikes = 0
                 data = r.json()
                 cand = (data.get("candidates") or [{}])[0]
                 text = "".join(p.get("text", "") for p in (cand.get("content") or {}).get("parts", [])
@@ -268,7 +269,11 @@ class CollectiblesAI:
                 meta = cand.get("groundingMetadata") or {}
                 if use_search and meta.get("webSearchQueries"):
                     self.searches += 1
-                return parse_json(text), meta
+                obj = parse_json(text)
+                if obj is None:
+                    log.warning("collectibles: unreadable answer from %s (finish: %s, %d chars)", model,
+                                cand.get("finishReason"), len(text))
+                return obj, meta
             try:
                 msg = ((r.json() or {}).get("error") or {}).get("message", "")
             except ValueError:
@@ -279,7 +284,20 @@ class CollectiblesAI:
                 self.dead.add(model)
                 continue
             if r.status_code == 429:
-                self.sleep(30)
+                strikes = getattr(self, "_strikes", 0) + 1
+                self._strikes = strikes
+                log.info("collectibles: %s busy (%s)", model, msg[:300])
+                if use_search and ("limit: 0" in low or "ground" in low or "search" in low or strikes >= 3):
+                    # Google Search lookups are not in this key's free allowance (or keep being refused):
+                    # go on with the AI's own knowledge; the email says when no online lookup was made.
+                    log.warning("collectibles: Google Search lookups not available (%s); going on without them", msg[:200])
+                    self.search = False
+                    self._strikes = 0
+                    continue
+                if strikes >= 4:
+                    self._strikes = 0
+                    return None, {}
+                self.sleep(min(_retry_delay(msg) or 30.0, 60.0))
                 continue
             if r.status_code == 404 or (r.status_code == 400 and "not found" in low):
                 log.info("collectibles: model %s not available; trying the next", model)
@@ -297,6 +315,11 @@ class CollectiblesAI:
             log.warning("collectibles: Gemini HTTP %s: %s", r.status_code, msg[:200])
             return None, {}
         return None, {}
+
+
+def _retry_delay(msg: str) -> Optional[float]:
+    m = re.search(r"retry in ([\d.]+)s", msg or "")
+    return float(m.group(1)) + 1 if m else None
 
 
 def parse_json(text: str) -> Optional[Any]:
@@ -404,7 +427,7 @@ class Collectibles:
                 img = self.ai.image_part(_ebay_image(it.images[0]) or it.images[0]) if it.images else None
                 if img:
                     parts.append(img)
-            obj, _ = self.ai.ask(parts, max_tokens=3000)
+            obj, _ = self.ai.ask(parts, max_tokens=12000)
             results = obj.get("results") if isinstance(obj, dict) else None
             by_id = {str(r.get("id")): r for r in results or [] if isinstance(r, dict)}
             for n, it in enumerate(batch, 1):
@@ -491,7 +514,7 @@ class Collectibles:
             img = self.ai.image_part(_ebay_image(u, 1000) if it.source == "ebay" else u)
             if img:
                 parts.append(img)
-        obj, meta = self.ai.ask(parts, grounded=True, max_tokens=6000)
+        obj, meta = self.ai.ask(parts, grounded=True, max_tokens=16000)
         if not isinstance(obj, dict):
             return None
         obj["sources"] = [{"title": (c.get("web") or {}).get("title"), "uri": (c.get("web") or {}).get("uri")}

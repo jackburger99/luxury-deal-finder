@@ -4,6 +4,10 @@ name: AI reader check
 # (Cloudflare, Mistral, OpenRouter, Groq; never Gemini) and prints what came back. Uses a handful of requests.
 on:
   workflow_dispatch:
+    inputs:
+      part:
+        description: "all, or collectibles (only the collectibles step)"
+        default: all
 
 permissions:
   contents: read
@@ -20,6 +24,7 @@ jobs:
           cache: pip
       - run: pip install -r requirements.txt
       - name: Test the readers
+        if: inputs.part != 'collectibles'
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -30,11 +35,13 @@ jobs:
           SIZES_YAML: ${{ secrets.SIZES_YAML }}
         run: python -m dealfinder.probe --readers
       - name: Check the GSA Auctions API (one call)
+        if: inputs.part != 'collectibles'
         env:
           GSA_API_KEY: ${{ secrets.GSA_API_KEY }}
           SIZES_YAML: ${{ secrets.SIZES_YAML }}
         run: python -m dealfinder.probe --gsa
       - name: Try the CTBids and Public Surplus readers once
+        if: inputs.part != 'collectibles'
         continue-on-error: true
         env:
           SIZES_YAML: ${{ secrets.SIZES_YAML }}
