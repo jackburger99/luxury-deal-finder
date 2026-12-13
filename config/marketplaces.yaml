@@ -12,6 +12,7 @@
 #   {brand_slug}  lowercase-hyphenated brand                  e.g. edward-green
 #   {brand_us}    Title_Case_Underscored brand                e.g. Edward_Green
 #   {cat}         this site's path for the category (from `categories:` below)
+#   {brand_q}     lowercase brand, percent-encoded            e.g. edward%20green
 # `list_by: brand` = one page per brand (covers every category); `pair` = per brand+category.
 # `listing_pattern` finds listing links in a results page; it must have a (?P<id>...) group.
 # `render: auto` loads the page in a headless browser only when the plain page has no listings.
@@ -120,3 +121,16 @@ sites:
 #   Reverb (music gear), Swappa (electronics), Chairish (furniture), Kidizen (kids),
 #   Curtsy (mainly women's, app-first) - don't sell these items
 #   eBay, Etsy   - read through their official free APIs instead (faster and complete)
+
+  ctbids:
+    enabled: true
+    # Estate-sale auctions. robots.txt allows everything; its terms have no robot clause but ask users
+    # not to overburden the site, so this stays light: 15 brand searches and 60 item pages a day, 10 s apart.
+    # The site is built with JavaScript, so pages load in the headless browser.
+    list_by: brand
+    list_url: "https://ctbids.com/view-more-items/{brand_q}"
+    listing_pattern: '/estate-sale/\d+/item/(?P<id>\d+)/[\w-]+'
+    render: always
+    delay_seconds: 10
+    max_list_pages: 15
+    max_listing_pages: 60

@@ -50,7 +50,8 @@ def brand_us(name: str) -> str:
 def fill(template: str, brand: str, query: str = "", cat: str = "", slugs: dict | None = None) -> str:
     slug = (slugs or {}).get(brand) or brand_slug(brand)
     return (template.replace("{query}", quote_plus(f"{brand} {query}".strip()))
-            .replace("{brand_slug}", slug).replace("{brand_us}", brand_us(brand)).replace("{cat}", cat))
+            .replace("{brand_slug}", slug).replace("{brand_us}", brand_us(brand)).replace("{cat}", cat)
+            .replace("{brand_q}", quote(brand.strip().lower(), safe="")))
 
 
 def find_listing_links(page: str, base_url: str, pattern: str) -> list[tuple[str, str]]:

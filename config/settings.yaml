@@ -105,6 +105,9 @@ sources:
   gsa_auctions:
     enabled: true                 # US government surplus, official API (free api.data.gov key in GSA_API_KEY,
                                   # no card). One call a day. Price = current bid; most lots are pickup only.
+  public_surplus:
+    enabled: true                 # government/school surplus; public category pages (Clothing, Jewelry,
+    max_pages_per_category: 5     # Collectibles), 5 s apart; lot page opened only when a brand matches
   # Optional outside services (each has a free plan). Off by default; set enabled: true and add the key to use.
   site_sweep:
     enabled: false                # Tavily free plan: 1,000 searches/month, no credit card

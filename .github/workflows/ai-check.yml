@@ -34,9 +34,11 @@ jobs:
           GSA_API_KEY: ${{ secrets.GSA_API_KEY }}
           SIZES_YAML: ${{ secrets.SIZES_YAML }}
         run: python -m dealfinder.probe --gsa
-      - name: Look at how CTBids and Public Surplus pages are built (a few requests)
+      - name: Try the CTBids and Public Surplus readers once
         continue-on-error: true
+        env:
+          SIZES_YAML: ${{ secrets.SIZES_YAML }}
         run: |
-          pip install playwright
           python -m playwright install --with-deps chromium
-          python -m dealfinder.siteprobe
+          python -m dealfinder.probe ctbids
+          python -m dealfinder.probe --public-surplus

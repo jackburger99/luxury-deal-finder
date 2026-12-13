@@ -31,6 +31,7 @@ from .textnorm import contains_phrase, normalize
 from .report import render_email, render_html
 from .sizes import evaluate as evaluate_size
 from .sources.gsa_auctions import GsaAuctionsSource
+from .sources.public_surplus import PublicSurplusSource
 from .sources.base import Source
 from .sources.ebay import EbaySource
 from .sources.google_shopping import GoogleShoppingSource
@@ -51,6 +52,7 @@ SOURCE_CLASSES = {
     "grailed_apify": GrailedApifySource,
     "marketplaces": MarketplaceSource,
     "gsa_auctions": GsaAuctionsSource,
+    "public_surplus": PublicSurplusSource,
 }
 
 

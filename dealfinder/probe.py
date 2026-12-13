@@ -245,6 +245,7 @@ def main(argv=None) -> int:
     ap.add_argument("--ai", action="store_true", help="check the Gemini key and models instead")
     ap.add_argument("--readers", action="store_true", help="test every backup AI reader whose key is set")
     ap.add_argument("--gsa", action="store_true", help="one call to the GSA Auctions API")
+    ap.add_argument("--public-surplus", action="store_true", help="read Public Surplus's category pages once")
     args = ap.parse_args(argv)
     cfg = load_config()
     if args.ai:
@@ -255,6 +256,16 @@ def main(argv=None) -> int:
         return 0
     if args.gsa:
         probe_gsa(cfg)
+        return 0
+    if args.public_surplus:
+        from .sources.public_surplus import PublicSurplusSource
+        src = PublicSurplusSource(cfg, None)
+        src.settings = {**src.settings, "max_pages_per_category": 2}
+        hits = list(src.search())
+        print("public_surplus:", src.stats, f"{len(hits)} lots name a brand")
+        for l in hits[:10]:
+            l = src.enrich(l)
+            print("  ", l.title[:60], "|", l.price, "|", l.end_time, "|", l.site, "| desc chars", len(l.description))
         return 0
     mk = cfg.marketplaces or {}
     for name, site in (mk.get("sites") or {}).items():
