@@ -16,3 +16,14 @@ def test_gsa_lot_becomes_auction_listing_with_pickup():
     assert l.is_auction and l.price == 25.0 and l.end_time.startswith("2026-12-20T14")
     assert "pickup only" in l.site and "Denver, CO" in l.site
     assert src._listing({**lot, "ItemName": "Office chairs", "LotDescript": "12 chairs"}) is None
+
+
+def test_gsa_reads_lower_camel_fields_from_the_live_api():
+    src = GsaAuctionsSource(load_config(), _DB())
+    lot = {"itemName": "Hermes leather belt", "lotInfo": "Black leather belt, size 95", "highBidAmount": 410,
+           "reserve": 0, "aucIncrement": 10, "aucEndDt": "2026-12-15", "locationCity": "FORT WORTH", "locationST": "TX",
+           "itemDescURL": "https://www.gsaauctions.gov/auctions/preview/2", "saleNo": "71", "lotNo": "3",
+           "instruction": "Shipping available.", "imageURL": "https://www.gsaauctions.gov/img/2.jpg"}
+    l = src._listing(lot)
+    assert l and l.price == 410.0 and l.end_time.startswith("2026-12-15")
+    assert "Fort Worth, TX" in l.site and l.source_id == "71-3" and l.image_url

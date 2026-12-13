@@ -30,6 +30,19 @@ def lots_from(data) -> list:
     return []
 
 
+def _get(lot: dict, *keys) -> str:
+    """First non-empty field among keys, as text. The API uses lowerCamel names (itemName, lotInfo...);
+    older docs show Capitalized ones, so both are tried. Lists (lotInfo can be one) are joined."""
+    for k in keys:
+        for name in (k, k[:1].upper() + k[1:]):
+            v = lot.get(name)
+            if isinstance(v, list):
+                v = " ".join(str(x.get("LotDescript") or x.get("lotDescript") or x) if isinstance(x, dict) else str(x) for x in v)
+            if v not in (None, ""):
+                return str(v).strip()
+    return ""
+
+
 def _money(v) -> Optional[float]:
     try:
         return float(str(v).replace("$", "").replace(",", "").strip())
@@ -38,7 +51,7 @@ def _money(v) -> Optional[float]:
 
 
 def _end_time(lot: dict) -> Optional[str]:
-    raw = (lot.get("AucEndDt") or "").strip()
+    raw = _get(lot, "aucEndDt")
     for fmt in ("%m/%d/%Y %H:%M:%S", "%m/%d/%Y %I:%M:%S %p", "%m/%d/%Y", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%d"):
         try:
             return datetime.strptime(raw, fmt).isoformat()
@@ -75,27 +88,26 @@ class GsaAuctionsSource(Source):
                 yield l
 
     def _listing(self, lot: dict) -> Optional[Listing]:
-        name = (lot.get("ItemName") or "").strip()
-        desc = (lot.get("LotDescript") or "").strip()
+        name = _get(lot, "itemName")
+        desc = _get(lot, "lotInfo", "lotDescript")
         brand = self.cfg.matcher.find(name, desc)
         if not brand:
             return None
-        bid = _money(lot.get("HighBidAmount"))
+        bid = _money(_get(lot, "highBidAmount"))
         if not bid:   # no bids yet: the opening price is the reserve or the bid step
-            bid = max(_money(lot.get("Reserve")) or 0, _money(lot.get("AucIncrement")) or 0) or None
+            bid = max(_money(_get(lot, "reserve")) or 0, _money(_get(lot, "aucIncrement")) or 0) or None
         if not bid:
             return None
-        url = lot.get("ItemDescURL") or ""
+        url = _get(lot, "itemDescURL")
         if not url.startswith("https://"):
             return None
-        place = ", ".join(x for x in ((lot.get("LocationCity") or "").strip().title(),
-                                      (lot.get("LocationST") or "").strip()) if x)
-        notes = " ".join((lot.get(k) or "").strip() for k in ("Instruction1", "Instruction2", "Instruction3"))
+        place = ", ".join(x for x in (_get(lot, "locationCity").title(), _get(lot, "locationST")) if x)
+        notes = " ".join(_get(lot, k) for k in ("instruction", "instruction1", "instruction2", "instruction3")).strip()
         shipping = "ship" in notes.lower() and "no ship" not in notes.lower() and "not ship" not in notes.lower()
         where = f"pickup in {place}" if not shipping else f"located in {place}"
         return Listing(
             source=self.name,
-            source_id=f"{lot.get('SaleNo')}-{lot.get('LotNo')}",
+            source_id=f"{_get(lot, 'saleNo')}-{_get(lot, 'lotNo')}",
             url=url,
             title=name,
             price=bid,
@@ -104,6 +116,6 @@ class GsaAuctionsSource(Source):
             brand_hint=brand.name,
             is_auction=True,
             end_time=_end_time(lot),
-            image_url=lot.get("ImageURL") or None,
+            image_url=_get(lot, "imageURL") or None,
             site=f"GSA Auctions ({'pickup only, ' if not shipping else ''}{place or 'location n/a'})",
         )

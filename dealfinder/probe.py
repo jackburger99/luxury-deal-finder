@@ -226,16 +226,16 @@ def probe_gsa(cfg) -> None:
     print(f"{len(lots)} open lots")
     if lots:
         print("fields:", sorted(lots[0]))
-        print("sample:", {k: lots[0].get(k) for k in ("ItemName", "HighBidAmount", "Reserve", "AucIncrement",
-                                                       "AucEndDt", "LocationCity", "LocationST", "ItemDescURL")})
+        print("sample:", {k: lots[0].get(k) for k in ("itemName", "highBidAmount", "reserve", "aucIncrement",
+                                                       "aucEndDt", "locationCity", "locationST", "itemDescURL")})
     src = GsaAuctionsSource(cfg, None)
     hits = [l for l in (src._listing(x) for x in lots) if l]
     print(f"{len(hits)} lots name one of our brands")
     for l in hits[:15]:
         print("  ", l.title[:70], "|", l.price, "|", l.end_time, "|", l.site)
     words = ("cloth", "apparel", "shoe", "jacket", "coat", "suit", "jewel", "watch", "handbag", "leather")
-    print("clothing-like lots:", [x.get("ItemName") for x in lots
-                                  if any(w in (str(x.get("ItemName")) + " " + str(x.get("LotDescript"))).lower()
+    print("clothing-like lots:", [x.get("itemName") for x in lots
+                                  if any(w in (str(x.get("itemName")) + " " + str(x.get("lotInfo"))).lower()
                                          for w in words)][:25])
 
 
