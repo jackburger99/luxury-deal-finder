@@ -41,4 +41,4 @@ jobs:
         run: |
           python -m playwright install --with-deps chromium
           python -m dealfinder.probe ctbids
-          python -m dealfinder.probe --public-surplus
+

@@ -10,6 +10,7 @@ checks and delays) and prints what it found. Nothing is saved."""
 from __future__ import annotations
 
 import argparse
+import re
 import json
 import os
 import sys
@@ -18,7 +19,7 @@ from .config import load_config
 from .http import allowed_by_robots
 from .extract import listing_prompt
 from .models import Listing
-from .sources.marketplaces import Fetcher, fill, find_listing_links, looks_blocked, parse_listing
+from .sources.marketplaces import Fetcher, fill, find_listing_links, looks_blocked, meta_tags, parse_listing
 
 
 def probe_site(cfg, name: str, site: dict, defaults: dict) -> None:
@@ -67,6 +68,14 @@ def probe_site(cfg, name: str, site: dict, defaults: dict) -> None:
         if l is None and f.can_render:
             lp = f.get(link, render=True)
             l = parse_listing(lp.html, link, name, lid)
+        if l is None and lp.html:
+            from .sources.ebay import html_to_text
+            t = html_to_text(re.sub(r"(?is)<(script|style)\b.*?</\1>", " ", lp.html))
+            print("   page <title>:", (re.search(r"(?is)<title>(.*?)</title>", lp.html) or [None, ""])[1][:120])
+            print("   h1:", [re.sub(r"<[^>]+>", "", h)[:100] for h in re.findall(r"(?is)<h1[^>]*>(.*?)</h1>", lp.html)][:3])
+            print("   og/meta:", {k: v[:80] for k, v in meta_tags(lp.html).items() if "title" in k or "price" in k or "image" in k})
+            for m in list(re.finditer(r"\$\s?[\d,]+(?:\.\d\d)?", t))[:6]:
+                print("   price text:", repr(t[max(0, m.start() - 80): m.end() + 40]))
         if l is None:
             why = lp.blocked or looks_blocked(lp.status, lp.html)
             print(f"   -> listing HTTP {lp.status}: {'BLOCKED: ' + why if why else 'no title/price found'}")
