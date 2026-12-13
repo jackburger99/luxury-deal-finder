@@ -12,16 +12,20 @@
 enabled: true
 
 ai:
-  # Gemini Flash models: their own free daily quota, separate from the Flash-Lite and Gemma models that read
-  # clothing listings. The first model that answers is used; a missing one is skipped.
-  models: [gemini-3.5-flash, gemini-3-flash, gemini-2.5-flash]
+  # Photo check: Gemma 4 models (their own large free quota on the same key; they see photos too). The two
+  # Flash-Lite models that read clothing come last, only if the Gemma models are unavailable.
+  triage_models: [gemma-4-31b-it, gemma-4-26b-a4b-it, gemini-3.5-flash-lite]
+  # In-depth look: Gemini 3.5 Flash first (best free model, but only a couple of dozen requests a day), then
+  # Flash-Lite. Google Search lookups are tried on each and skipped where the free allowance has none.
+  research_models: [gemini-3.5-flash, gemini-3.5-flash-lite, gemini-3.1-flash-lite]
   min_seconds_between_requests: 12
-  google_search: true          # look up sold prices with Google Search (free tier); off = photo knowledge only
+  gemma_seconds_between_requests: 25   # Gemma allows about 16,000 tokens a minute
+  google_search: true          # look up sold prices with Google Search where the free tier allows
 
 caps:
   max_minutes: 25              # whole collectibles step, so the clothing reading keeps its time
   max_new_per_run: 150         # listings photo-checked per run (6 per request); the rest wait for the next run
-  max_research_per_run: 20     # in-depth lookups per run
+  max_research_per_run: 12     # in-depth lookups per run
   max_ebay_calls: 80           # searches + item pages + price lookups
   max_image_bytes: 1500000
 

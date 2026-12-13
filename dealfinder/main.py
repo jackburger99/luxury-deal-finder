@@ -399,7 +399,8 @@ def run_collectibles(db: DB, by_name: dict, stats: dict):
             stats["collectibles"] = {"status": "skipped: no Gemini key in this run"}
             return Collectibles(db, conf)
         progress.note("looking at collectibles")
-        coll = Collectibles(db, conf, CollectiblesAI(conf))
+        coll = Collectibles(db, conf, CollectiblesAI(conf, models=conf["ai"]["triage_models"]),
+                            research_ai=CollectiblesAI(conf))
         stats["collectibles"] = coll.run(by_name.get("ebay"), by_name.get("public_surplus"))
         log.info("collectibles: %s", stats["collectibles"])
         return coll

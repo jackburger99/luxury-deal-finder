@@ -262,8 +262,15 @@ def probe_collectibles(cfg) -> None:
     conf["caps"].update({"max_new_per_run": 24, "max_research_per_run": 2, "max_ebay_calls": 16, "max_minutes": 12})
     db = DB(tempfile.mkdtemp() + "/probe.db")
     eb = EbaySource(cfg, db)
-    coll = Collectibles(db, conf, CollectiblesAI(conf))
-    print("models tried in order:", conf["ai"]["models"])
+    try:
+        from .gemini import list_models
+        print("Flash and Gemma models this key can use:",
+              [m for m in list_models() if "flash" in m or "gemma" in m])
+    except Exception as e:
+        print("could not list models:", type(e).__name__)
+    coll = Collectibles(db, conf, CollectiblesAI(conf, models=conf["ai"]["triage_models"]),
+                        research_ai=CollectiblesAI(conf))
+    print("photo check models:", conf["ai"]["triage_models"], "| in-depth models:", conf["ai"]["research_models"])
     stats = coll.run(eb, None)
     if not stats["researched"]:   # nothing looked promising: still try one in-depth look so it is tested
         row = db.conn.execute("SELECT key, payload, triage FROM collectibles WHERE triage IS NOT NULL "
@@ -272,11 +279,16 @@ def probe_collectibles(cfg) -> None:
             from .collectibles import Item
             it = Item(**json.loads(row[1]))
             coll._ebay_detail(eb, it, __import__("dealfinder.collectibles", fromlist=["Budget"]).Budget(conf))
-            res = coll._look_up(it, json.loads(row[2]))
+            try:
+                res = coll._look_up(it, json.loads(row[2]))
+            except Exception as e:
+                print("in-depth look failed:", type(e).__name__)
+                res = None
             if res:
                 res["verdict_by_rules"] = coll.judge(res, it.price, it.source)
                 db.conn.execute("UPDATE collectibles SET research=? WHERE key=?", (json.dumps(res), row[0]))
-    print("stats:", stats, "| models that failed or ran out:", sorted(coll.ai.dead))
+    print("stats:", stats, "| models that failed or ran out:", sorted(coll.ai.dead | coll.rai.dead),
+          "| no Google Search on:", sorted(coll.rai.no_search))
     for key, title, price, triage, verdict in db.conn.execute(
             "SELECT key, title, price_usd, triage, verdict FROM collectibles ORDER BY triage IS NULL, key").fetchall()[:30]:
         t = json.loads(triage) if triage else {}

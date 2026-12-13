@@ -205,11 +205,13 @@ Answer with only one JSON object: {"identified_as": "...", "details": "...", "co
 
 
 class CollectiblesAI:
-    def __init__(self, conf: dict, api_key: Optional[str] = None, session=None, sleep=time.sleep):
+    def __init__(self, conf: dict, api_key: Optional[str] = None, session=None, sleep=time.sleep,
+                 models: Optional[list[str]] = None):
         ai = conf.get("ai") or {}
-        self.models = list(ai.get("models") or ["gemini-2.5-flash"])
+        self.models = list(models or ai.get("research_models") or ai.get("models") or ["gemini-2.5-flash"])
         self.dead: set[str] = set()
         self.gap = float(ai.get("min_seconds_between_requests", 12))
+        self.gemma_gap = float(ai.get("gemma_seconds_between_requests", 25))
         self.search = bool(ai.get("google_search", True))
         self.api_key = api_key or os.environ["GEMINI_API_KEY"]
         self.session = session or requests.Session()
@@ -245,7 +247,7 @@ class CollectiblesAI:
             if grounded and self.search and not searchable:
                 self.search = False
             model = searchable[0] if grounded and self.search else live[0]
-            wait = self._last + self.gap - time.monotonic()
+            wait = self._last + (self.gemma_gap if model.startswith("gemma") else self.gap) - time.monotonic()
             if wait > 0:
                 self.sleep(wait)
             self._last = time.monotonic()
@@ -254,7 +256,7 @@ class CollectiblesAI:
             use_search = grounded and self.search
             if use_search:
                 body["tools"] = [{"google_search": {}}]
-            else:
+            elif not model.startswith("gemma"):   # Gemma models take no JSON mode; they are asked for JSON in words
                 body["generationConfig"]["responseMimeType"] = "application/json"
             self.requests += 1
             try:
@@ -347,10 +349,12 @@ def _num(x) -> float:
 
 # ------------------------------------------------------------------ the step
 class Collectibles:
-    def __init__(self, db, conf: Optional[dict] = None, ai: Optional[CollectiblesAI] = None, clock=time.time):
+    def __init__(self, db, conf: Optional[dict] = None, ai: Optional[CollectiblesAI] = None, clock=time.time,
+                 research_ai: Optional[CollectiblesAI] = None):
         self.db = db
         self.conf = conf or load_conf()
-        self.ai = ai
+        self.ai = ai                              # photo check (many listings, cheaper models)
+        self.rai = research_ai or ai              # in-depth look (few listings, best free model, Google Search)
         self.clock = clock
         db.conn.executescript(SCHEMA)
         self.stats = {"found": 0, "new": 0, "skipped_words": 0, "photo_checked": 0, "researched": 0,
@@ -368,14 +372,22 @@ class Collectibles:
             items += public_surplus_items(ps, self.conf)
         self.stats["found"] = len(items)
         self.stats["new"] = len(self._store_new(items))
+        notes = []
         try:
             self._triage(self._waiting(), budget)
+        except OutOfQuota:
+            notes.append("photo check stopped: free AI quota used up")
+        try:
             self._research(eb, budget)
         except OutOfQuota:
-            self.stats["status"] = "stopped: free AI quota used up for today"
+            notes.append("in-depth looks stopped: free AI quota used up")
+        if self.rai and not self.rai.search and self.stats["researched"]:
+            notes.append("no Google price lookups (not in the free allowance)")
+        self.stats["status"] = "; ".join(notes) or "ok"
         self.db.commit()
-        self.stats["ai_requests"] = self.ai.requests if self.ai else 0
-        self.stats["google_searches"] = self.ai.searches if self.ai else 0
+        ais = {id(a): a for a in (self.ai, self.rai) if a}.values()
+        self.stats["ai_requests"] = sum(a.requests for a in ais)
+        self.stats["google_searches"] = sum(a.searches for a in ais)
         return self.stats
 
     def _store_new(self, items: list[Item]) -> list[Item]:
@@ -452,7 +464,7 @@ class Collectibles:
 
     # -------------------------------------------------- step 4: in-depth look
     def _research(self, eb, budget: Budget) -> None:
-        if not self.ai:
+        if not self.rai:
             return
         now = _now()
         rows = self.db.conn.execute(
@@ -515,10 +527,10 @@ class Collectibles:
             f"Site: {it.site}\nFirst look said: {t.get('identified_as')} (${_num(t.get('value_low_usd')):,.0f}"
             f"-${_num(t.get('value_high_usd')):,.0f})\nDescription: {it.description[:4000]}")}]
         for u in it.images[:4]:
-            img = self.ai.image_part(_ebay_image(u, 1000) if it.source == "ebay" else u)
+            img = self.rai.image_part(_ebay_image(u, 1000) if it.source == "ebay" else u)
             if img:
                 parts.append(img)
-        obj, meta = self.ai.ask(parts, grounded=True, max_tokens=16000)
+        obj, meta = self.rai.ask(parts, grounded=True, max_tokens=16000)
         if not isinstance(obj, dict):
             return None
         obj["sources"] = [{"title": (c.get("web") or {}).get("title"), "uri": (c.get("web") or {}).get("uri")}
