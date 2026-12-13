@@ -143,3 +143,36 @@ def test_fallback_counts_reads_per_reader_and_email_footer():
     _, body = render_email([], None, {"ai_by_reader": {"gemini": 7200, "groq": 40}, "ai_backlog": 1234, "run_minutes": 185})
     assert "Gemini 7,200" in body and "Groq 40" in body and "Left unread: 1,234" in body and "185 min" in body
     assert "Run time" not in render_email([], None)[1]
+
+
+def test_repeated_per_minute_429_rests_model_and_next_reader_takes_over():
+    busy = Resp(429, {"error": {"message": "Provider returned error: temporarily rate-limited upstream"}})
+    a = GroqExtractor(["m1"], api_key="k", session=FakeSession([busy] * 3), sleep=lambda x: None, min_interval=0)
+    a.label = "openrouter"
+    b = GroqExtractor(["m2"], api_key="k", session=FakeSession([ok([rec(1)])]), sleep=lambda x: None, min_interval=0)
+    b.label = "groq"
+    fb = FallbackExtractor([a, b], sleep=lambda x: None)
+    out = fb.extract_batch(items(1))
+    assert out[0].data and fb.counts == {"groq": 1}
+    assert not a.exhausted and a.retry_in() > 0          # resting, not finished for the day
+
+
+def test_all_readers_resting_waits_then_reads():
+    busy = Resp(429, {"error": {"message": "slow down"}})
+    waits = []
+    a = GroqExtractor(["m1"], api_key="k", session=FakeSession([busy] * 3 + [ok([rec(1)])]),
+                      sleep=lambda x: None, min_interval=0)
+    a.cooldown_seconds = 30
+    fb = FallbackExtractor([a], sleep=waits.append)
+    fb.max_rounds = 3
+    # a rests after 3 strikes; the fallback waits for it and tries again
+    import dealfinder.groq as g
+    t = [1000.0]
+    g.time = type("T", (), {"monotonic": staticmethod(lambda: t[0]), "sleep": staticmethod(lambda x: None)})
+    fb.sleep = lambda w: (waits.append(w), t.__setitem__(0, t[0] + w + 1))
+    try:
+        out = fb.extract_batch(items(1))
+    finally:
+        import time as real
+        g.time = real
+    assert out[0].data and waits and not fb.exhausted

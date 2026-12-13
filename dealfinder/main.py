@@ -23,7 +23,7 @@ from .db import DB, now_iso
 from .extract import Extractor
 from .models import CATEGORIES, Listing, condition_rank
 from .notify import email_configured, send_email
-from .prefilter import prefilter, to_usd
+from .prefilter import is_shorts, prefilter, to_usd
 from .report import render_email, render_html
 from .sizes import evaluate as evaluate_size
 from .sources.base import Source
@@ -142,6 +142,9 @@ def _store_extraction(cfg: Config, db: DB, key: str, l: Listing, ex: dict) -> No
     if not ex.get("is_relevant") or ex.get("category") not in CATEGORIES:
         db.mark_rejected(key, f"not relevant ({ex.get('category')})")
         return
+    if ex["category"] in ("trousers", "suit") and is_shorts(l.title):
+        db.mark_rejected(key, "shorts, not trousers")
+        return
     rules = cfg.category(ex["category"])
     itype, material = ex.get("item_type") or "other", ex.get("main_material") or "unknown"
     allowed_types = rules.get("allowed_item_types")
@@ -190,6 +193,8 @@ def find_deals(cfg: Config, db: DB, run_started: str) -> tuple[list[dict], list[
     deals, close = [], []
     for row in db.candidates(run_started):
         cat = row["category"]
+        if cat in ("trousers", "suit") and (row["item_type"] == "shorts" or is_shorts(row["title"])):
+            continue   # shorts read as trousers on an earlier run
         want_color = cfg.category(cat).get("required_color")
         if want_color and want_color not in (row["color"] or ""):
             continue
@@ -251,6 +256,9 @@ def run(cfg: Config, db: DB, sources: list[Source], extractor: Extractor,
 
     by_name = collect(cfg, db, sources, stats)
     read_new_listings(cfg, db, extractor, by_name, stats, deadline)
+    eb = by_name.get("ebay")
+    if eb is not None and hasattr(eb, "save_usage"):
+        eb.save_usage()
     stats["ai_by_reader"] = dict(getattr(extractor, "counts", None) or
                                  {"gemini": stats["ai_reads"] - stats["ai_errors"]})
     stats["ai_backlog"] = db.conn.execute("SELECT COUNT(*) FROM listings WHERE status='new'").fetchone()[0]
@@ -300,18 +308,21 @@ def make_extractor(cfg: Config) -> Extractor:
         return ClaudeExtractor(a.get("model", "claude-haiku-5-5"), int(ai.get("description_char_limit", 4000)),
                                int(a.get("max_concurrency", 6)))
     from .gemini import GeminiExtractor
-    if not os.environ.get("GEMINI_API_KEY"):
-        raise KeyError("GEMINI_API_KEY")
     g = ai.get("gemini", {})
-    gemini = GeminiExtractor(
-        g.get("models", ["gemini-3.1-flash-lite", "gemini-3.5-flash-lite"]),
-        batch_size=int(g.get("batch_size", 8)),
-        char_limit=int(ai.get("description_char_limit", 2500)),
-        max_requests_per_model=int(g.get("max_requests_per_model_per_day", 450)),
-        min_interval=float(g.get("min_seconds_between_requests", 6)),
-    )
+    readers = []   # order of use: Gemini, Cloudflare, Mistral, OpenRouter, Groq; each only if its key is set
+    # Without GEMINI_API_KEY Gemini is simply left out (manual test runs are started that way, so they cannot
+    # spend the Gemini daily quota the scheduled run needs).
+    if os.environ.get("GEMINI_API_KEY"):
+        readers.append(GeminiExtractor(
+            g.get("models", ["gemini-3.1-flash-lite", "gemini-3.5-flash-lite"]),
+            batch_size=int(g.get("batch_size", 8)),
+            char_limit=int(ai.get("description_char_limit", 2500)),
+            max_requests_per_model=int(g.get("max_requests_per_model_per_day", 450)),
+            min_interval=float(g.get("min_seconds_between_requests", 6)),
+        ))
+    else:
+        log.info("GEMINI_API_KEY not set: Gemini is not used in this run")
     from .groq import CloudflareExtractor, FallbackExtractor, GroqExtractor, MistralExtractor, OpenRouterExtractor
-    readers = [gemini]   # order of use: Gemini, Cloudflare, Mistral, OpenRouter, Groq; each only if its key is set
     for cls, name, models, batch, chars, cap, gap in (
             (CloudflareExtractor, "cloudflare", ["@cf/google/gemma-4-26b-a4b-it", "@cf/meta/llama-3.1-8b-instruct-fp8-fast"],
              4, 1500, 150, 3),
@@ -326,7 +337,9 @@ def make_extractor(cfg: Config) -> Extractor:
                 char_limit=int(q.get("description_char_limit", chars)),
                 max_requests_per_model=int(q.get("max_requests_per_model_per_day", cap)),
                 min_interval=float(q.get("min_seconds_between_requests", gap))))
-    return FallbackExtractor(readers) if len(readers) > 1 else gemini
+    if not readers:
+        raise KeyError("GEMINI_API_KEY (or another AI key)")
+    return FallbackExtractor(readers) if len(readers) > 1 else readers[0]
 
 
 def main(argv: list[str] | None = None) -> int:

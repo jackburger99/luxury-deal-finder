@@ -33,7 +33,7 @@ Each morning you get an email with the new deals, and the full report is saved w
 
 - One key from Google AI Studio, with no credit card.
 - On the free tier, each Flash-Lite model allows about 500 requests a day, and a few a minute. The program sends 8 listings per request, spaces requests 6 seconds apart, and uses two models (`gemini-3.1-flash-lite`, then `gemini-3.5-flash-lite`). That works out to about **900 requests, or roughly 7,000 listings a day**.
-- When both models' daily quota is used up, the run stops reading. Unread listings wait for the next day, and the report shows how many are waiting. Quotas reset at midnight Pacific; the daily run starts at 1:23 am Pacific.
+- When a reader is rate limited it rests for a few minutes and the next reader in the chain takes over; when every model's daily quota is used up, the run stops reading. Unread listings wait for the next day, and the report shows how many are waiting. Quotas reset at midnight Pacific; the daily run starts at 1:23 am Pacific.
 - Model names change over time. Run `python -m dealfinder.probe --ai` to see the exact ids your key can use, and put them in `config/settings.yaml` → `ai.gemini.models`.
 - **First backup (optional).** If `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` are both set, Cloudflare Workers AI reads next (`@cf/google/gemma-4-26b-a4b-it`, then `@cf/meta/llama-3.1-8b-instruct-fp8-fast`). Its free allowance is 10,000 "neurons" a day for the whole account, roughly 500 listings with these settings, and Cloudflare keeps no copy of what is sent. Order of use: Gemini, Cloudflare, Mistral, OpenRouter, Groq.
 - **Second backup (optional).** If the secret `MISTRAL_API_KEY` is set, Mistral (`mistral-small-latest`) reads next, ahead of Groq. Mistral's current docs say its Free plan covers chat and Vibe, not necessarily the API, and its API limits are only shown in its admin panel (admin.mistral.ai > API > Rate limits). If Mistral refuses the key, it is skipped. Keep pay-as-you-go OFF on that account so nothing can be billed.
@@ -105,7 +105,8 @@ The workflow in `.github/workflows/daily.yml` runs the search and emails the res
 
 1. **Settings → Secrets and variables → Actions**, add the secrets `GEMINI_API_KEY`, `EBAY_CLIENT_ID`, `EBAY_CLIENT_SECRET`, `SMTP_USER`, `SMTP_PASSWORD` (a Gmail app password), `ALERT_TO` and `SIZES_YAML` (your sizes, see "Your sizes").
 2. **Actions → Deal search → Run workflow** starts a run by hand.
-3. To turn on the 4:23 am Eastern schedule, add the repository variable `DAILY_ENABLED` = `true`.
+3. The 4:23 am Eastern schedule needs no setting: the workflow is scheduled at both 08:23 and 09:23 UTC (GitHub cron is UTC only) and a small "gate" job lets through only the one that is 4 am in New York, so it stays right in summer and winter. GitHub pauses scheduled workflows after 60 days with no repository activity; if that happens, press **Enable workflow** on the Actions page.
+4. Manual runs do **not** get the Gemini key unless you tick `use_gemini` in the Run workflow dialog, so test runs cannot use up the Gemini quota the scheduled run needs. They read with the backup readers instead.
 
 The repository is public, so GitHub Actions minutes are free and unlimited. Never put keys, sizes or personal details in the code: they live in repository secrets.
 

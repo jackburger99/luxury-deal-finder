@@ -15,12 +15,12 @@ log = logging.getLogger(__name__)
 USER_AGENT = "LuxuryDealFinder/1.0 (personal price tracker; low volume)"
 
 
-def make_session() -> requests.Session:
+def make_session(retry_statuses: tuple[int, ...] = (429, 500, 502, 503, 504)) -> requests.Session:
     s = requests.Session()
     retry = Retry(
         total=3,
         backoff_factor=1.5,
-        status_forcelist=(429, 500, 502, 503, 504),
+        status_forcelist=retry_statuses,
         allowed_methods=("GET", "POST"),
         respect_retry_after_header=True,
     )

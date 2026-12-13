@@ -1,6 +1,7 @@
 """Cheap checks that run before any AI reading, to keep the AI bill small."""
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from typing import Optional
 
@@ -19,6 +20,14 @@ CATEGORY_KEYWORDS = {
     "bag": ["bag", "briefcase", "tote", "weekender", "holdall", "duffle", "duffel", "messenger",
             "portfolio", "attache", "satchel", "backpack", "document case", "carryall"],
 }
+
+
+# "Logo Tape Short", "swim shorts", "Bermuda"... but not "short sleeve" or "short length" (a shirt or a cut).
+_SHORTS = re.compile(r"\b(shorts?|bermudas?|swim ?trunks|board ?shorts|swimwear)\b(?!\s*(sleeve|sleeved|length|wing|cut|rise|term|inseam))")
+
+
+def is_shorts(title: str | None) -> bool:
+    return bool(_SHORTS.search(normalize(title or "")))
 
 
 @dataclass
@@ -60,6 +69,9 @@ def prefilter(l: Listing, price_usd: Optional[float], cfg: Config) -> PrefilterR
     cat = l.category_hint or guess_category(l.title)
     if cat is None:
         return PrefilterResult(False, "not one of the six item types")
+
+    if cat in ("trousers", "suit") and is_shorts(l.title):
+        return PrefilterResult(False, "shorts are not trousers")
 
     lo, hi = cfg.category(cat)["price_usd"]
     # Sold records are kept even if outside the range only when they are inside it; same rule.
