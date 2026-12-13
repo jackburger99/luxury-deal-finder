@@ -16,3 +16,4 @@ docs/index.html
 docs/deals.json
 *.zip
 .DS_Store
+data/progress.json

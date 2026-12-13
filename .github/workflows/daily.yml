@@ -14,7 +14,7 @@ on:
         default: false
 
 permissions:
-  contents: read
+  contents: write   # only to push the live progress file to the `status` branch; main is never written
 
 concurrency:
   group: daily-deals
@@ -113,7 +113,30 @@ jobs:
           SMTP_USER: ${{ secrets.SMTP_USER }}
           SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
           ALERT_TO: ${{ secrets.ALERT_TO }}
-        run: python -m dealfinder.main
+          PROGRESS_FILE: data/progress.json
+          GH_TOKEN: ${{ github.token }}
+        # A background loop pushes data/progress.json to the `status` branch every 10 minutes (one commit,
+        # force-pushed, so it never piles up history), so the run can be followed while it works.
+        run: |
+          push_status() {
+            [ -f data/progress.json ] || return 0
+            d=$(mktemp -d)
+            cp data/progress.json "$d/progress.json"
+            ( cd "$d" && git init -q && git checkout -q -b status && git add progress.json \
+              && git -c user.name="deal-finder progress" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+                   commit -qm "Progress $(date -u +%FT%TZ), run ${{ github.run_id }}" \
+              && git push -qf "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git" status ) \
+              || echo "progress push failed (the run goes on)"
+            rm -rf "$d"
+          }
+          ( sleep 60; while true; do push_status; sleep 600; done ) &
+          reporter=$!
+          set +e
+          python -m dealfinder.main
+          code=$?
+          kill "$reporter" 2>/dev/null
+          push_status
+          exit $code
 
       - name: Save price history
         if: always()

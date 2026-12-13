@@ -17,6 +17,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Iterable, Optional
 
+from . import progress
 from .comps import best_discount, is_deal, value_listing
 from .config import ROOT, Config, load_config
 from .db import DB, now_iso
@@ -59,6 +60,7 @@ def collect(cfg: Config, db: DB, sources: Iterable[Source], stats: dict) -> dict
             log.info("source %s skipped: %s", src.name, why)
             continue
         by_name[src.name] = src
+        progress.note("searching stores", src.name)
         if src.name == "grailed_apify":
             by_name["grailed"] = src  # listings from it carry source='grailed'
         t0 = time.time()
@@ -106,6 +108,8 @@ def read_new_listings(cfg: Config, db: DB, extractor: Extractor, sources: dict[s
     ai = cfg.settings.get("ai", {})
     rows = db.pending_extraction(int(ai.get("max_listings_per_run", 4000)))
     log.info("AI reading up to %d new listings", len(rows))
+    progress.ai_total(len(rows))
+    progress.note("AI reading listings")
     batch = max(1, int(getattr(extractor, "batch_size", 8)))
     chunk = batch * 10
     with ThreadPoolExecutor(max_workers=int(ai.get("enrich_concurrency", 6))) as pool:
@@ -253,7 +257,19 @@ def run(cfg: Config, db: DB, sources: list[Source], extractor: Extractor,
     deadline = time.time() + float(limit) * 60 if limit else None
     t0 = time.time()
     stats = {"listings_seen": 0, "ai_reads": 0, "ai_errors": 0, "sources": {}}
+    prog = progress.Progress(stats, extractor).start()
+    try:
+        return _run(cfg, db, sources, extractor, out_dir, send, stats, run_id, started, deadline, t0)
+    except BaseException as e:
+        prog.finish("crashed", f"{type(e).__name__}: {e}"[:300])
+        raise
+    finally:
+        if prog.step != "crashed":
+            prog.finish("finished")
 
+
+def _run(cfg: Config, db: DB, sources: list[Source], extractor: Extractor, out_dir: Path, send: bool,
+         stats: dict, run_id, started, deadline, t0) -> dict:
     by_name = collect(cfg, db, sources, stats)
     read_new_listings(cfg, db, extractor, by_name, stats, deadline)
     eb = by_name.get("ebay")
@@ -263,7 +279,9 @@ def run(cfg: Config, db: DB, sources: list[Source], extractor: Extractor,
                                  {"gemini": stats["ai_reads"] - stats["ai_errors"]})
     stats["ai_backlog"] = db.conn.execute("SELECT COUNT(*) FROM listings WHERE status='new'").fetchone()[0]
     stats["ai_requests"] = getattr(extractor, "requests", None)
+    progress.note("checking prices for deals")
     deals, close = find_deals(cfg, db, started)
+    progress.deals(len(deals), len(close))
 
     stats["deals"] = len(deals)
     stats["close_calls"] = len(close)
@@ -284,6 +302,7 @@ def run(cfg: Config, db: DB, sources: list[Source], extractor: Extractor,
     fresh = [d for d in deals if not d.get("alerted_at")]
     if send:
         stats["run_minutes"] = round((time.time() - t0) / 60)
+        progress.note("sending email")
         subject, body = render_email(fresh, os.environ.get("REPORT_URL"), stats)
         sent = send_email(subject, body)
         if sent:
