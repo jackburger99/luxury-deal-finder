@@ -263,6 +263,17 @@ def probe_collectibles(cfg) -> None:
     coll = Collectibles(db, conf, CollectiblesAI(conf))
     print("models tried in order:", conf["ai"]["models"])
     stats = coll.run(eb, None)
+    if not stats["researched"]:   # nothing looked promising: still try one in-depth look so it is tested
+        row = db.conn.execute("SELECT key, payload, triage FROM collectibles WHERE triage IS NOT NULL "
+                              "ORDER BY CAST(json_extract(triage, '$.value_low_usd') AS REAL) / price_usd DESC LIMIT 1").fetchone()
+        if row:
+            from .collectibles import Item
+            it = Item(**json.loads(row[1]))
+            coll._ebay_detail(eb, it, __import__("dealfinder.collectibles", fromlist=["Budget"]).Budget(conf))
+            res = coll._look_up(it, json.loads(row[2]))
+            if res:
+                res["verdict_by_rules"] = coll.judge(res, it.price, it.source)
+                db.conn.execute("UPDATE collectibles SET research=? WHERE key=?", (json.dumps(res), row[0]))
     print("stats:", stats, "| models that failed or ran out:", sorted(coll.ai.dead))
     for key, title, price, triage, verdict in db.conn.execute(
             "SELECT key, title, price_usd, triage, verdict FROM collectibles ORDER BY triage IS NULL, key").fetchall()[:30]:

@@ -20,7 +20,7 @@ ai:
 
 caps:
   max_minutes: 25              # whole collectibles step, so the clothing reading keeps its time
-  max_new_per_run: 150         # new listings shown to the AI per run (6 per request)
+  max_new_per_run: 150         # listings photo-checked per run (6 per request); the rest wait for the next run
   max_research_per_run: 20     # in-depth lookups per run
   max_ebay_calls: 80           # searches + item pages + price lookups
   max_image_bytes: 1500000
@@ -73,7 +73,7 @@ categories:
     keywords: [coin, coins, numismatic, denarius, drachm, sovereign, ducat, thaler, shekel, dollar, cent]
   watches:
     label: Old watches
-    ebay_category_ids: "31387,3937"
+    ebay_category_ids: "260324"    # Watches, Parts & Accessories (wrist and pocket); eBay takes one id
     price_usd: [25, 3000]
     queries:
       - vintage watch estate lot

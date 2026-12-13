@@ -340,10 +340,9 @@ class Collectibles:
         if ps is not None:
             items += public_surplus_items(ps, self.conf)
         self.stats["found"] = len(items)
-        new = self._store_new(items)
-        self.stats["new"] = len(new)
+        self.stats["new"] = len(self._store_new(items))
         try:
-            self._triage(new, budget)
+            self._triage(self._waiting(), budget)
             self._research(eb, budget)
         except OutOfQuota:
             self.stats["status"] = "stopped: free AI quota used up for today"
@@ -370,12 +369,28 @@ class Collectibles:
                 new.append(it)
         return new
 
+    def _waiting(self) -> list[Item]:
+        """Listings not yet photo-checked and still for sale, newest first, taking turns across categories so a
+        busy category cannot crowd out the others (left-overs are checked on later runs)."""
+        rows = self.db.conn.execute(
+            "SELECT category, payload FROM collectibles WHERE triage IS NULL AND verdict IS NULL"
+            " AND (end_time IS NULL OR end_time > ?) ORDER BY first_seen DESC", (_now(),)).fetchall()
+        by_cat: dict[str, list[Item]] = {}
+        for cat, payload in rows:
+            by_cat.setdefault(cat or "", []).append(Item(**json.loads(payload)))
+        out, queues = [], list(by_cat.values())
+        while any(queues):
+            for q in queues:
+                if q:
+                    out.append(q.pop(0))
+        return out
+
     # -------------------------------------------------- step 3: photo check
-    def _triage(self, new: list[Item], budget: Budget) -> None:
+    def _triage(self, todo: list[Item], budget: Budget) -> None:
         if not self.ai:
             return
         cap = int((self.conf.get("caps") or {}).get("max_new_per_run", 150))
-        todo = new[:cap]
+        todo = todo[:cap]
         for i in range(0, len(todo), 6):
             if not budget.time_left():
                 return
