@@ -64,10 +64,10 @@ def probe_site(cfg, name: str, site: dict, defaults: dict) -> None:
             print("   robots.txt: listing pages DISALLOWED")
             return
         lp = f.get(link)
-        l = parse_listing(lp.html, link, name, lid)
+        l = parse_listing(lp.html, link, name, lid, price_text=site.get("price_text"))
         if l is None and f.can_render:
             lp = f.get(link, render=True)
-            l = parse_listing(lp.html, link, name, lid)
+            l = parse_listing(lp.html, link, name, lid, price_text=site.get("price_text"))
         if l is None and lp.html:
             from .sources.ebay import html_to_text
             t = html_to_text(re.sub(r"(?is)<(script|style)\b.*?</\1>", " ", lp.html))
@@ -80,7 +80,8 @@ def probe_site(cfg, name: str, site: dict, defaults: dict) -> None:
             why = lp.blocked or looks_blocked(lp.status, lp.html)
             print(f"   -> listing HTTP {lp.status}: {'BLOCKED: ' + why if why else 'no title/price found'}")
             return
-        print(f"   OK: {l.title[:70]!r}  {l.price} {l.currency}  sold={l.sold}  description {len(l.description)} chars")
+        print(f"   OK: {l.title[:70]!r}  {l.price} {l.currency}  sold={l.sold}  auction={l.is_auction} ends={l.end_time}"
+              f"  description {len(l.description)} chars")
     finally:
         f.close()
 
@@ -255,6 +256,8 @@ def main(argv=None) -> int:
     ap.add_argument("--readers", action="store_true", help="test every backup AI reader whose key is set")
     ap.add_argument("--gsa", action="store_true", help="one call to the GSA Auctions API")
     ap.add_argument("--public-surplus", action="store_true", help="read Public Surplus's category pages once")
+    ap.add_argument("--site-run", nargs="+", metavar=("SITE", "BRAND"),
+                    help="run one marketplace exactly as the daily run does, for the given brands")
     args = ap.parse_args(argv)
     cfg = load_config()
     if args.ai:
@@ -265,6 +268,21 @@ def main(argv=None) -> int:
         return 0
     if args.gsa:
         probe_gsa(cfg)
+        return 0
+    if args.site_run:
+        from .sources.marketplaces import MarketplaceSource
+        name, brands = args.site_run[0], args.site_run[1:]
+        site = (cfg.marketplaces or {})["sites"][name]
+        src = MarketplaceSource.__new__(MarketplaceSource)
+        src.cfg, src.db, src.settings = cfg, None, {}
+        src.defaults = (cfg.marketplaces or {}).get("defaults", {})
+        src.site_stats, src.stats = {}, {"queries": 0, "listings": 0, "errors": 0}
+        site = {**site, "max_listing_pages": 8}
+        jobs = [(b, None, fill(site["list_url"], b)) for b in brands]
+        out = src._run_site(name, site, jobs, set())
+        print(name, src.site_stats.get(name))
+        for l in out:
+            print("  ", l.title[:70], "|", l.price, "| auction", l.is_auction, l.end_time, "|", l.url[:90])
         return 0
     if args.public_surplus:
         from .sources.public_surplus import PublicSurplusSource

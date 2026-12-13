@@ -131,6 +131,8 @@ sites:
     list_url: "https://ctbids.com/view-more-items/{brand_q}"
     listing_pattern: '/estate-sale/\d+/item/(?P<id>\d+)/[\w-]+'
     render: always
+    link_must_name_brand: true    # its search also returns loosely related items; open only items naming the brand
+    price_text: 'Current Bid\s*\$\s*([\d,]+(?:\.\d+)?)'
     delay_seconds: 10
     max_list_pages: 15
     max_listing_pages: 60

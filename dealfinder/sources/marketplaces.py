@@ -97,14 +97,33 @@ def looks_blocked(status: int, page: str) -> Optional[str]:
     return None
 
 
+def _closes_in(text: str) -> Optional[str]:
+    """'closes in 04 Days : 03 Hrs : 45 Mins' -> ISO end time (UTC)."""
+    m = re.search(r"closes in\s*(\d+)\s*Days?\s*:\s*(\d+)\s*Hrs?\s*:\s*(\d+)\s*Mins?", text or "", re.I)
+    if not m:
+        return None
+    from datetime import datetime, timedelta, timezone
+    d, h, mi = (int(x) for x in m.groups())
+    return (datetime.now(timezone.utc) + timedelta(days=d, hours=h, minutes=mi)).replace(microsecond=0).isoformat()
+
+
 def parse_listing(page: str, url: str, site: str, lid: str, default_currency: str = "USD",
-                  category_hint: Optional[str] = None, brand_hint: Optional[str] = None) -> Optional[Listing]:
+                  category_hint: Optional[str] = None, brand_hint: Optional[str] = None,
+                  price_text: Optional[str] = None) -> Optional[Listing]:
+    """price_text: a regex with one group, tried on the page text when the page has no price in its data
+    (auction sites show 'Current Bid $22.00'). Such listings are marked as auctions."""
     prod = extract_product(page) or {}
     meta = meta_tags(page)
     title = prod.get("name") or meta.get("og:title") or meta.get("twitter:title")
     price = prod.get("price")
     if price is None:
         price = _num(meta.get("product:price:amount") or meta.get("og:price:amount") or meta.get("price"))
+    auction_end = None
+    if price is None and price_text:
+        text = html_to_text(re.sub(r"(?is)<(script|style)\b.*?</\1>", " ", page or ""))
+        m = re.search(price_text, text, re.I)
+        price = _num(m.group(1)) if m else None
+        auction_end = _closes_in(text) or ""
     currency = (prod.get("currency") or meta.get("product:price:currency") or meta.get("og:price:currency")
                 or meta.get("pricecurrency") or default_currency)
     if not title or not price:
@@ -120,6 +139,7 @@ def parse_listing(page: str, url: str, site: str, lid: str, default_currency: st
         currency=str(currency).upper()[:3], description=desc, condition_raw=prod.get("condition"),
         brand_raw=prod.get("brand"), size_raw=prod.get("size"), category_hint=category_hint,
         brand_hint=brand_hint, image_url=meta.get("og:image"), site=site, sold=avail in SOLD_STATES,
+        is_auction=auction_end is not None, end_time=auction_end or None,
     )
 
 
@@ -306,9 +326,12 @@ class MarketplaceSource(Source):
                     if page.status >= 400 or page.status == 0:
                         st["errors"] += 1
                     continue
+                need = brand_slug(brand) if site.get("link_must_name_brand") else None
                 for link, lid in links:
                     if f"{name}:{lid}" in known or link in found:
                         continue
+                    if need and need not in re.sub(r"[^a-z0-9]+", "-", link.lower()):
+                        continue   # the site's search also returns loosely related items
                     found[link] = (lid, cat, brand)
             st["links_new"] = len(found)
 
@@ -323,10 +346,12 @@ class MarketplaceSource(Source):
                 if page.blocked:
                     st["status"] = f"blocked: {page.blocked}"
                     break
-                l = parse_listing(page.html, link, name, lid, self.opt(site, "currency", "USD"), cat, brand)
+                l = parse_listing(page.html, link, name, lid, self.opt(site, "currency", "USD"), cat, brand,
+                                  site.get("price_text"))
                 if l is None and f.can_render and self.opt(site, "render", "auto") != "never":
                     page = f.get(link, render=True)
-                    l = parse_listing(page.html, link, name, lid, self.opt(site, "currency", "USD"), cat, brand)
+                    l = parse_listing(page.html, link, name, lid, self.opt(site, "currency", "USD"), cat, brand,
+                                  site.get("price_text"))
                 if l is None:
                     st["no_data"] += 1
                     if page.status and looks_blocked(page.status, page.html) and st["no_data"] >= 3 and not out:
