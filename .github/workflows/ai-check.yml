@@ -34,3 +34,6 @@ jobs:
           GSA_API_KEY: ${{ secrets.GSA_API_KEY }}
           SIZES_YAML: ${{ secrets.SIZES_YAML }}
         run: python -m dealfinder.probe --gsa
+      - name: Read each auction site's robots.txt and terms page (one request each)
+        continue-on-error: true
+        run: python -m dealfinder.sitecheck

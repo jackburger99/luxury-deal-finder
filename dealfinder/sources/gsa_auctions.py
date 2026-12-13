@@ -19,6 +19,17 @@ log = logging.getLogger(__name__)
 API = "https://api.gsa.gov/assets/gsaauctions/v2/auctions"
 
 
+def lots_from(data) -> list:
+    """The lot list, whether the API wraps it in a key ("Results", "results", ...) or not."""
+    if isinstance(data, list):
+        return data
+    if isinstance(data, dict):
+        for k, v in data.items():
+            if k.lower() in ("results", "result", "auctions", "data", "lots") and isinstance(v, list):
+                return v
+    return []
+
+
 def _money(v) -> Optional[float]:
     try:
         return float(str(v).replace("$", "").replace(",", "").strip())
@@ -51,7 +62,7 @@ class GsaAuctionsSource(Source):
         try:
             r = SESSION.get(API, params={"api_key": os.environ["GSA_API_KEY"], "format": "JSON"}, timeout=60)
             r.raise_for_status()
-            lots = (r.json() or {}).get("results") or []
+            lots = lots_from(r.json())
         except Exception as e:   # never print the key: the URL holds it
             self.stats["errors"] += 1
             log.warning("gsa_auctions: could not read the lot list (%s)", type(e).__name__)

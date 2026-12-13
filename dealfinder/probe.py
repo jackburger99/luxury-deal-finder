@@ -201,6 +201,11 @@ def probe_readers(cfg) -> None:
                 time.sleep(4)
 
 
+def _gsa_lots(data):
+    from .sources.gsa_auctions import lots_from
+    return lots_from(data)
+
+
 def probe_gsa(cfg) -> None:
     """One call to the GSA Auctions API (GSA_API_KEY, or the public DEMO_KEY for a one-off check): field names,
     a sample lot and the lots that name one of our brands. The key is never printed."""
@@ -209,8 +214,12 @@ def probe_gsa(cfg) -> None:
     key = os.environ.get("GSA_API_KEY") or "DEMO_KEY"
     try:
         r = requests.get(API, params={"api_key": key, "format": "JSON"}, timeout=60)
-        print("GSA HTTP", r.status_code, "| key:", "own" if key != "DEMO_KEY" else "DEMO_KEY")
-        lots = (r.json() or {}).get("results") or []
+        print("GSA HTTP", r.status_code, "| key:", "own" if key != "DEMO_KEY" else "DEMO_KEY",
+              "| type:", r.headers.get("content-type"))
+        data = r.json()
+        print("top level:", type(data).__name__, sorted(data)[:20] if isinstance(data, dict) else len(data))
+        print("start:", r.text[:300].replace(key, "<key>"))
+        lots = _gsa_lots(data)
     except Exception as e:
         print("GSA failed:", type(e).__name__)
         return
