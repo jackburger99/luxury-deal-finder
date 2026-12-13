@@ -102,6 +102,9 @@ sources:
   marketplaces:
     enabled: true                 # Grailed, Poshmark, Mercari, Vinted, The RealReal, Vestiaire, ... read directly
                                   # from their public pages; per-site settings in config/marketplaces.yaml
+  gsa_auctions:
+    enabled: true                 # US government surplus, official API (free api.data.gov key in GSA_API_KEY,
+                                  # no card). One call a day. Price = current bid; most lots are pickup only.
   # Optional outside services (each has a free plan). Off by default; set enabled: true and add the key to use.
   site_sweep:
     enabled: false                # Tavily free plan: 1,000 searches/month, no credit card
@@ -124,10 +127,14 @@ ai:
   gemini:
     # Each model has its own free daily quota; when one is used up the next is used.
     # Check the exact ids for your key with: python -m dealfinder.probe --ai
-    models: [gemini-3.1-flash-lite, gemini-3.5-flash-lite]
+    # Gemma 4 models use their own free quota on the same key (no extra account), so they read after the Flash
+    # models run out. They are slower (~16,000 tokens a minute each), so they are paced and take turns.
+    models: [gemini-3.1-flash-lite, gemini-3.5-flash-lite, gemma-4-31b-it, gemma-4-26b-a4b-it]
     batch_size: 8                 # listings per AI request; 8 x ~900 requests = ~7,000 listings/day
     max_requests_per_model_per_day: 450   # free tier is about 500/day per model; keeps a margin
     min_seconds_between_requests: 6       # free tier allows a few requests per minute
+    gemma_min_seconds_between_requests: 40
+    gemma_description_char_limit: 1500
   openai:
     # Off: OpenAI's API is paid (ChatGPT Plus includes no API credit). If it is ever turned on with an
     # OPENAI_API_KEY that has prepaid API credit, two caps keep it small. Credit used up = stops for the day.

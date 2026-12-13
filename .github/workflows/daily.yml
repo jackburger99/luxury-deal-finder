@@ -96,6 +96,7 @@ jobs:
       - name: Find deals
         env:
           SIZES_YAML: ${{ secrets.SIZES_YAML }}
+          GSA_API_KEY: ${{ secrets.GSA_API_KEY }}
           # Manual runs do not get the Gemini key unless "use_gemini" is ticked, so tests cannot spend its daily quota.
           GEMINI_API_KEY: ${{ (github.event_name != 'workflow_dispatch' || inputs.use_gemini) && secrets.GEMINI_API_KEY || '' }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}

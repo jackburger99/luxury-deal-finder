@@ -201,11 +201,41 @@ def probe_readers(cfg) -> None:
                 time.sleep(4)
 
 
+def probe_gsa(cfg) -> None:
+    """One call to the GSA Auctions API (GSA_API_KEY, or the public DEMO_KEY for a one-off check): field names,
+    a sample lot and the lots that name one of our brands. The key is never printed."""
+    import requests
+    from .sources.gsa_auctions import API, GsaAuctionsSource
+    key = os.environ.get("GSA_API_KEY") or "DEMO_KEY"
+    try:
+        r = requests.get(API, params={"api_key": key, "format": "JSON"}, timeout=60)
+        print("GSA HTTP", r.status_code, "| key:", "own" if key != "DEMO_KEY" else "DEMO_KEY")
+        lots = (r.json() or {}).get("results") or []
+    except Exception as e:
+        print("GSA failed:", type(e).__name__)
+        return
+    print(f"{len(lots)} open lots")
+    if lots:
+        print("fields:", sorted(lots[0]))
+        print("sample:", {k: lots[0].get(k) for k in ("ItemName", "HighBidAmount", "Reserve", "AucIncrement",
+                                                       "AucEndDt", "LocationCity", "LocationST", "ItemDescURL")})
+    src = GsaAuctionsSource(cfg, None)
+    hits = [l for l in (src._listing(x) for x in lots) if l]
+    print(f"{len(hits)} lots name one of our brands")
+    for l in hits[:15]:
+        print("  ", l.title[:70], "|", l.price, "|", l.end_time, "|", l.site)
+    words = ("cloth", "apparel", "shoe", "jacket", "coat", "suit", "jewel", "watch", "handbag", "leather")
+    print("clothing-like lots:", [x.get("ItemName") for x in lots
+                                  if any(w in (str(x.get("ItemName")) + " " + str(x.get("LotDescript"))).lower()
+                                         for w in words)][:25])
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("sites", nargs="*")
     ap.add_argument("--ai", action="store_true", help="check the Gemini key and models instead")
     ap.add_argument("--readers", action="store_true", help="test every backup AI reader whose key is set")
+    ap.add_argument("--gsa", action="store_true", help="one call to the GSA Auctions API")
     args = ap.parse_args(argv)
     cfg = load_config()
     if args.ai:
@@ -213,6 +243,9 @@ def main(argv=None) -> int:
         return 0
     if args.readers:
         probe_readers(cfg)
+        return 0
+    if args.gsa:
+        probe_gsa(cfg)
         return 0
     mk = cfg.marketplaces or {}
     for name, site in (mk.get("sites") or {}).items():

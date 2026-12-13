@@ -43,7 +43,9 @@ def _flags(d: dict) -> str:
     for f in d.get("red_flags") or []:
         out.append(e(f))
     if d.get("is_auction"):
-        out.append(f"Auction: current bid; ends {e(str(d.get('end_time') or '')[:16].replace('T', ' '))} UTC")
+        end = str(d.get('end_time') or '')
+        zone = " UTC" if end.endswith(("Z", "+00:00")) else " (site's local time)" if end else ""
+        out.append(f"Auction: current bid; ends {e(end[:16].replace('T', ' '))}{zone}")
     return "".join(f'<div class="flag">⚑ {x}</div>' for x in out)
 
 

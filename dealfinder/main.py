@@ -30,6 +30,7 @@ from .titlesize import clearly_wrong_size
 from .textnorm import contains_phrase, normalize
 from .report import render_email, render_html
 from .sizes import evaluate as evaluate_size
+from .sources.gsa_auctions import GsaAuctionsSource
 from .sources.base import Source
 from .sources.ebay import EbaySource
 from .sources.google_shopping import GoogleShoppingSource
@@ -49,6 +50,7 @@ SOURCE_CLASSES = {
     "google_shopping": GoogleShoppingSource,
     "grailed_apify": GrailedApifySource,
     "marketplaces": MarketplaceSource,
+    "gsa_auctions": GsaAuctionsSource,
 }
 
 

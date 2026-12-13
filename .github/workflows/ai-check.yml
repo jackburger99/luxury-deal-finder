@@ -29,3 +29,8 @@ jobs:
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
           SIZES_YAML: ${{ secrets.SIZES_YAML }}
         run: python -m dealfinder.probe --readers
+      - name: Check the GSA Auctions API (one call)
+        env:
+          GSA_API_KEY: ${{ secrets.GSA_API_KEY }}
+          SIZES_YAML: ${{ secrets.SIZES_YAML }}
+        run: python -m dealfinder.probe --gsa

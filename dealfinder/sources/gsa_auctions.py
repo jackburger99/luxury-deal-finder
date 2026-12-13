@@ -1,0 +1,98 @@
+"""GSA Auctions (US government surplus) through its official public API at api.gsa.gov.
+
+One call returns every open lot (no pagination). Only lots whose name or description names one of
+our brands are kept. Needs a free api.data.gov key in GSA_API_KEY (no card); skipped without it.
+Prices are the current high bid; lots are usually pickup only, so the pickup city is shown."""
+from __future__ import annotations
+
+import logging
+import os
+from datetime import datetime
+from typing import Iterator, Optional
+
+from ..http import SESSION
+from ..models import Listing
+from .base import Source
+
+log = logging.getLogger(__name__)
+
+API = "https://api.gsa.gov/assets/gsaauctions/v2/auctions"
+
+
+def _money(v) -> Optional[float]:
+    try:
+        return float(str(v).replace("$", "").replace(",", "").strip())
+    except (TypeError, ValueError):
+        return None
+
+
+def _end_time(lot: dict) -> Optional[str]:
+    raw = (lot.get("AucEndDt") or "").strip()
+    for fmt in ("%m/%d/%Y %H:%M:%S", "%m/%d/%Y %I:%M:%S %p", "%m/%d/%Y", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%d"):
+        try:
+            return datetime.strptime(raw, fmt).isoformat()
+        except ValueError:
+            continue
+    return raw or None
+
+
+class GsaAuctionsSource(Source):
+    name = "gsa_auctions"
+
+    def available(self) -> tuple[bool, str]:
+        if not self.settings.get("enabled", True):
+            return False, "disabled in settings"
+        if not os.environ.get("GSA_API_KEY"):
+            return False, "GSA_API_KEY not set (free key from api.data.gov)"
+        return True, ""
+
+    def search(self) -> Iterator[Listing]:
+        self.stats["queries"] += 1
+        try:
+            r = SESSION.get(API, params={"api_key": os.environ["GSA_API_KEY"], "format": "JSON"}, timeout=60)
+            r.raise_for_status()
+            lots = (r.json() or {}).get("results") or []
+        except Exception as e:   # never print the key: the URL holds it
+            self.stats["errors"] += 1
+            log.warning("gsa_auctions: could not read the lot list (%s)", type(e).__name__)
+            return
+        log.info("gsa_auctions: %d open lots", len(lots))
+        for lot in lots:
+            l = self._listing(lot)
+            if l:
+                self.stats["listings"] += 1
+                yield l
+
+    def _listing(self, lot: dict) -> Optional[Listing]:
+        name = (lot.get("ItemName") or "").strip()
+        desc = (lot.get("LotDescript") or "").strip()
+        brand = self.cfg.matcher.find(name, desc)
+        if not brand:
+            return None
+        bid = _money(lot.get("HighBidAmount"))
+        if not bid:   # no bids yet: the opening price is the reserve or the bid step
+            bid = max(_money(lot.get("Reserve")) or 0, _money(lot.get("AucIncrement")) or 0) or None
+        if not bid:
+            return None
+        url = lot.get("ItemDescURL") or ""
+        if not url.startswith("https://"):
+            return None
+        place = ", ".join(x for x in ((lot.get("LocationCity") or "").strip().title(),
+                                      (lot.get("LocationST") or "").strip()) if x)
+        notes = " ".join((lot.get(k) or "").strip() for k in ("Instruction1", "Instruction2", "Instruction3"))
+        shipping = "ship" in notes.lower() and "no ship" not in notes.lower() and "not ship" not in notes.lower()
+        where = f"pickup in {place}" if not shipping else f"located in {place}"
+        return Listing(
+            source=self.name,
+            source_id=f"{lot.get('SaleNo')}-{lot.get('LotNo')}",
+            url=url,
+            title=name,
+            price=bid,
+            description=f"{desc}\nGovernment surplus auction lot, {where}. {notes}".strip(),
+            condition_raw="used (government surplus) unless the description says otherwise",
+            brand_hint=brand.name,
+            is_auction=True,
+            end_time=_end_time(lot),
+            image_url=lot.get("ImageURL") or None,
+            site=f"GSA Auctions ({'pickup only, ' if not shipping else ''}{place or 'location n/a'})",
+        )
