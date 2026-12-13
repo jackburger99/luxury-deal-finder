@@ -249,6 +249,34 @@ def probe_gsa(cfg) -> None:
                                          for w in words)][:25])
 
 
+def probe_collectibles(cfg) -> None:
+    import tempfile
+    from .collectibles import Collectibles, CollectiblesAI, load_conf
+    from .db import DB
+    from .sources.ebay import EbaySource
+    conf = load_conf()
+    for c in conf["categories"].values():
+        c["queries"] = c["queries"][:2]
+    conf["caps"].update({"max_new_per_run": 24, "max_research_per_run": 2, "max_ebay_calls": 16, "max_minutes": 12})
+    db = DB(tempfile.mkdtemp() + "/probe.db")
+    eb = EbaySource(cfg, db)
+    coll = Collectibles(db, conf, CollectiblesAI(conf))
+    print("models tried in order:", conf["ai"]["models"])
+    stats = coll.run(eb, None)
+    print("stats:", stats, "| models that failed or ran out:", sorted(coll.ai.dead))
+    for key, title, price, triage, verdict in db.conn.execute(
+            "SELECT key, title, price_usd, triage, verdict FROM collectibles ORDER BY triage IS NULL, key").fetchall()[:30]:
+        t = json.loads(triage) if triage else {}
+        print(f"- ${price:,.0f} {title[:70]!r} -> {t.get('identified_as', '-')!s:.70} "
+              f"${t.get('value_low_usd', '?')}-{t.get('value_high_usd', '?')} | {verdict}")
+    for f in coll.for_report() + [dict(zip(("title", "research"), r)) for r in db.conn.execute(
+            "SELECT title, research FROM collectibles WHERE research IS NOT NULL").fetchall()]:
+        r = json.loads(f["research"]) if "research" in f else f
+        print("\nRESEARCHED:", f.get("title", "")[:90])
+        print({k: r.get(k) for k in ("identified_as", "value_low_usd", "value_high_usd", "verdict", "confidence",
+                                     "authenticity", "comparables", "google_queries", "ebay_asking", "caveat")})
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("sites", nargs="*")
@@ -258,8 +286,13 @@ def main(argv=None) -> int:
     ap.add_argument("--public-surplus", action="store_true", help="read Public Surplus's category pages once")
     ap.add_argument("--site-run", nargs="+", metavar=("SITE", "BRAND"),
                     help="run one marketplace exactly as the daily run does, for the given brands")
+    ap.add_argument("--collectibles", action="store_true",
+                    help="run the collectibles step once, small (one eBay search per category, 2 in-depth looks)")
     args = ap.parse_args(argv)
     cfg = load_config()
+    if args.collectibles:
+        probe_collectibles(cfg)
+        return 0
     if args.ai:
         probe_ai(cfg)
         return 0

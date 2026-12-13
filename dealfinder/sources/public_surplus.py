@@ -49,6 +49,10 @@ def parse_cards(page: str) -> list[dict]:
 class PublicSurplusSource(Source):
     name = "public_surplus"
 
+    def __init__(self, cfg, db):
+        super().__init__(cfg, db)
+        self.all_cards: list[dict] = []   # every lot seen today, kept for the collectibles step (no extra visits)
+
     def search(self) -> Iterator[Listing]:
         cats = self.settings.get("categories") or DEFAULT_CATEGORIES
         max_pages = int(self.settings.get("max_pages_per_category", 5))
@@ -76,6 +80,7 @@ class PublicSurplusSource(Source):
                     break   # no more pages (or the page repeats)
                 for c in cards:
                     seen.add(c["id"])
+                    self.all_cards.append({**c, "label": label})
                     l = self._listing(c, label)
                     if l:
                         self.stats["listings"] += 1

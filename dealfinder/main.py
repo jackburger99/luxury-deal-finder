@@ -337,6 +337,7 @@ def run(cfg: Config, db: DB, sources: list[Source], extractor: Extractor,
 def _run(cfg: Config, db: DB, sources: list[Source], extractor: Extractor, out_dir: Path, send: bool,
          stats: dict, run_id, started, deadline, t0) -> dict:
     by_name = collect(cfg, db, sources, stats)
+    coll = run_collectibles(db, by_name, stats)
     read_new_listings(cfg, db, extractor, by_name, stats, deadline)
     eb = by_name.get("ebay")
     if eb is not None and hasattr(eb, "save_usage"):
@@ -360,19 +361,24 @@ def _run(cfg: Config, db: DB, sources: list[Source], extractor: Extractor, out_d
     out_dir.mkdir(parents=True, exist_ok=True)
     title = cfg.settings.get("report", {}).get("site_title", "Luxury Deal Finder")
     max_close = int(cfg.settings.get("report", {}).get("max_close_calls", 40))
-    (out_dir / "index.html").write_text(render_html(deals, close[:max_close], stats, title), encoding="utf-8")
+    finds = coll.for_report() if coll else []
+    stats["collectibles_shown"] = len(finds)
+    (out_dir / "index.html").write_text(render_html(deals, close[:max_close], stats, title, finds), encoding="utf-8")
     (out_dir / "deals.json").write_text(json.dumps({"generated": started, "deals": deals,
                                                     "close_calls": close[:max_close], "stats": stats},
                                                    indent=2, default=str), encoding="utf-8")
 
     fresh = [d for d in deals if not d.get("alerted_at")]
+    fresh_finds = [f for f in finds if not f.get("alerted_at")]
     if send:
         stats["run_minutes"] = round((time.time() - t0) / 60)
         progress.note("sending email")
-        subject, body = render_email(fresh, os.environ.get("REPORT_URL"), stats)
+        subject, body = render_email(fresh, os.environ.get("REPORT_URL"), stats, fresh_finds)
         sent = send_email(subject, body)
         if sent:
             db.mark_alerted([d["key"] for d in fresh])
+            if coll:
+                coll.mark_alerted([f["key"] for f in fresh_finds])
         stats["email_failed"] = not sent and email_configured()
     stats["emailed"] = len(fresh) if send else 0
 
@@ -380,6 +386,27 @@ def _run(cfg: Config, db: DB, sources: list[Source], extractor: Extractor, out_d
     db.finish_run(run_id, stats)
     log.info("done: %d deals, %d close calls, AI cost $%.2f", len(deals), len(close), stats["ai_cost_usd"])
     return stats
+
+
+def run_collectibles(db: DB, by_name: dict, stats: dict):
+    """Old coins, watches, Hebrew books and manuscripts, and Judaica (config/collectibles.yaml). Never sinks the run."""
+    from .collectibles import Collectibles, CollectiblesAI, load_conf
+    try:
+        conf = load_conf()
+        if not conf.get("enabled", True):
+            return None
+        if not os.environ.get("GEMINI_API_KEY"):
+            stats["collectibles"] = {"status": "skipped: no Gemini key in this run"}
+            return Collectibles(db, conf)
+        progress.note("looking at collectibles")
+        coll = Collectibles(db, conf, CollectiblesAI(conf))
+        stats["collectibles"] = coll.run(by_name.get("ebay"), by_name.get("public_surplus"))
+        log.info("collectibles: %s", stats["collectibles"])
+        return coll
+    except Exception as e:
+        log.exception("collectibles step failed")
+        stats["collectibles"] = {"status": f"error: {e}"[:200]}
+        return None
 
 
 def make_extractor(cfg: Config) -> Extractor:

@@ -11,7 +11,7 @@ permissions:
 jobs:
   check:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -42,3 +42,11 @@ jobs:
           python -m playwright install --with-deps chromium
           python -m dealfinder.probe --site-run ctbids "Louis Vuitton" Hermes Gucci
 
+      - name: Try the collectibles step once (small)
+        continue-on-error: true
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          EBAY_CLIENT_ID: ${{ secrets.EBAY_CLIENT_ID }}
+          EBAY_CLIENT_SECRET: ${{ secrets.EBAY_CLIENT_SECRET }}
+          SIZES_YAML: ${{ secrets.SIZES_YAML }}
+        run: python -m dealfinder.probe --collectibles

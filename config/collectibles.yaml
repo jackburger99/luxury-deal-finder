@@ -1,0 +1,112 @@
+# Collectibles: old coins, old watches, handwritten Hebrew books and manuscripts, and Judaica.
+# Not tied to sizes. Every run:
+#   1. searches eBay (official API) with plain and vague terms, and reuses the Public Surplus Jewelry and
+#      Collectibles pages the daily run already reads (no extra visits there);
+#   2. drops listings whose own words say replica, reproduction, stolen, museum or export-permit trouble;
+#   3. shows each new listing's main photo to Gemini (free tier) to say what it really is and what it may be
+#      worth, so items the seller under-describes are caught;
+#   4. researches the most promising few in depth: all photos, the full description, a Google Search for
+#      sold prices, and eBay asking prices for the same item;
+#   5. puts likely bargains in their own email section, with value range, confidence and a caveat.
+# Each listing is looked at once; caps keep it to a few dozen free Gemini requests a day.
+enabled: true
+
+ai:
+  # Gemini Flash models: their own free daily quota, separate from the Flash-Lite and Gemma models that read
+  # clothing listings. The first model that answers is used; a missing one is skipped.
+  models: [gemini-3.5-flash, gemini-3-flash, gemini-2.5-flash]
+  min_seconds_between_requests: 12
+  google_search: true          # look up sold prices with Google Search (free tier); off = photo knowledge only
+
+caps:
+  max_minutes: 25              # whole collectibles step, so the clothing reading keeps its time
+  max_new_per_run: 150         # new listings shown to the AI per run (6 per request)
+  max_research_per_run: 20     # in-depth lookups per run
+  max_ebay_calls: 80           # searches + item pages + price lookups
+  max_image_bytes: 1500000
+
+# Bargain test, on top of the AI's own verdict: the low end of the value range must be at least this many
+# times what the item would cost (price plus any buyer's premium).
+min_value_to_cost: 1.6
+buyer_premium:                 # added to the price before comparing
+  ebay: 0.0
+  public_surplus: 0.10
+
+# Listing words that mean skip (whole words or phrases, any case).
+exclude_terms:
+  - replica
+  - reproduction
+  - repro
+  - facsimile
+  - reprint
+  - homage
+  - fake
+  - counterfeit
+  - copy coin
+  - fantasy coin
+  - tribute
+  - not authentic
+  - novelty
+  - museum deaccession
+  - deaccessioned
+  - museum property
+  - export license
+  - export permit
+  - excavated
+  - tomb
+  - "for parts only, no movement"
+
+categories:
+  coins:
+    label: Old coins
+    ebay_category_ids: "11116"
+    price_usd: [15, 3000]
+    queries:
+      - old coin collection lot
+      - estate coin lot unsearched
+      - grandfather coin collection
+      - old gold coin
+      - old silver coins lot
+      - unknown old coin
+      - ancient coin
+      - old world coins lot
+    keywords: [coin, coins, numismatic, denarius, drachm, sovereign, ducat, thaler, shekel, dollar, cent]
+  watches:
+    label: Old watches
+    ebay_category_ids: "31387,3937"
+    price_usd: [25, 3000]
+    queries:
+      - vintage watch estate lot
+      - old pocket watch gold
+      - vintage watch not running
+      - old watch unknown brand
+      - vintage mechanical watch 18k
+      - estate gold watch
+      - vintage chronograph watch
+    keywords: [watch, watches, pocket watch, wristwatch, chronograph, timepiece]
+  hebrew_books:
+    label: Hebrew books and manuscripts
+    price_usd: [20, 4000]
+    queries:
+      - hebrew manuscript
+      - handwritten hebrew
+      - old hebrew book
+      - antique hebrew book
+      - hebrew handwritten letter
+      - kabbalah manuscript
+      - yiddish handwritten
+      - old jewish book
+    keywords: [hebrew, yiddish, manuscript, handwritten, kabbalah, talmud, siddur, machzor, megillah, ketubah]
+  judaica:
+    label: Judaica
+    price_usd: [20, 4000]
+    queries:
+      - antique judaica
+      - old silver kiddush cup
+      - antique menorah
+      - antique hanukkah lamp
+      - silver torah pointer yad
+      - antique seder plate
+      - old silver spice box
+      - antique mezuzah
+    keywords: [judaica, kiddush, menorah, hanukkah, chanukah, torah, yad, seder, besamim, mezuzah, shabbat, jewish]

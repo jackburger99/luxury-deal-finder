@@ -4,6 +4,7 @@ from __future__ import annotations
 import html
 from datetime import datetime
 from typing import Any
+from urllib.parse import quote_plus
 
 CSS = """
 :root{--ink:#1d1d1f;--mute:#6e6e73;--line:#e5e5ea;--bg:#fafaf8;--card:#fff;--good:#1f7a4d;--warn:#a15c00;--bad:#b42318}
@@ -70,7 +71,52 @@ def card(d: dict) -> str:
 <a class="btn" href="{e(d['url'])}" target="_blank" rel="noopener">View listing</a></div></div>"""
 
 
-def render_html(deals: list[dict], close_calls: list[dict], stats: dict, title: str) -> str:
+CONF_WORDS = {"high": "high confidence", "medium": "medium confidence", "low": "low confidence"}
+
+
+def find_block(f: dict, page: bool = False) -> str:
+    """One collectible: what the AI thinks it is, value range, sold comparables, verdict, confidence, caveat."""
+    p = "style='margin:4px 0'" if not page else ""
+    cost = f["price"] * (1 + (f.get("premium") or 0))
+    head = (f"<b>{e(f['category_label'])}</b> · {e(f.get('site') or '')}"
+            f"{' · auction, current bid' if f.get('is_auction') else ''}")
+    if f.get("is_auction") and f.get("end_time"):
+        head += f", ends {e(str(f['end_time'])[:16].replace('T', ' '))} UTC"
+    value = f"{money(f.get('value_low_usd'))}–{money(f.get('value_high_usd'))}"
+    verdict = "Likely bargain" if f["verdict"] == "bargain" else "Worth a closer look"
+    lines = [
+        head,
+        f"<a href='{e(f['url'])}'>{e(f['title'][:140])}</a>",
+        f"<b>{money(f['price'])}</b>{f' (about {money(cost)} with buyer premium)' if f.get('premium') else ''}"
+        f" · AI value estimate <b>{value}</b> · <b style='color:#1f7a4d'>{verdict}</b>, "
+        f"{e(CONF_WORDS.get(f.get('confidence'), 'unknown confidence'))}",
+        f"AI thinks it is: {e(str(f.get('identified_as') or '')[:300])}",
+    ]
+    comps = [c for c in f.get("comparables") or [] if isinstance(c, dict)][:3]
+    if comps:
+        lines.append("Sold comparables: " + "; ".join(
+            f"{e(str(c.get('venue') or ''))} {e(str(c.get('date') or ''))} {money(c.get('price_usd'))}"
+            + (f" ({e(str(c.get('note'))[:80])})" if c.get('note') else '') for c in comps))
+    if f.get("ebay_asking"):
+        a = f["ebay_asking"]
+        lines.append(f"eBay asking prices for similar items now: median {money(a.get('median_usd'))} ({a.get('count')} listings)")
+    if not f.get("looked_up_online"):
+        lines.append("Value from the AI's own knowledge; no online price lookup this time.")
+    lines.append(f"<span style='color:#a15c00'>⚑ {e(str(f.get('caveat') or 'Check authenticity before buying.')[:300])}"
+                 " AI identification from photos, not verified by an expert.</span>")
+    src = [s for s in f.get("sources") or [] if s.get("uri")][:4]
+    if src:
+        lines.append("Sources: " + ", ".join(f"<a href='{e(s['uri'])}'>{e(s.get('title') or 'link')}</a>" for s in src))
+    if f.get("google_queries"):
+        lines.append("Google searches: " + ", ".join(
+            f"<a href='https://www.google.com/search?q={quote_plus(q)}'>{e(q)}</a>" for q in f["google_queries"]))
+    if page and f.get("search_widget"):
+        lines.append(f["search_widget"])
+    return "".join(f"<div {p}>{x}</div>" for x in lines)
+
+
+def render_html(deals: list[dict], close_calls: list[dict], stats: dict, title: str,
+                finds: list[dict] | None = None) -> str:
     now = datetime.now().strftime("%A, %B %-d, %Y")
     banner = ""
     if stats.get("history_days", 0) < 21:
@@ -97,6 +143,8 @@ def render_html(deals: list[dict], close_calls: list[dict], stats: dict, title: 
     )
     close_html = (f"<table><tr><th>Item</th><th>Price</th><th>Typical</th><th>Below</th></tr>{rows}</table>"
                   if close_calls else "<div class='empty'>None today.</div>")
+    finds_html = ("".join(f"<div class='card' style='padding:12px 14px;margin-bottom:12px'>{find_block(f, True)}</div>"
+                          for f in finds) if finds else "<div class='empty'>No likely collectible bargains today.</div>")
     src_rows = "".join(
         f"<tr><td>{e(name)}</td><td>{e(s.get('status',''))}</td><td class='num'>{s.get('queries',0):,}</td>"
         f"<td class='num'>{s.get('listings',0):,}</td><td class='num'>{s.get('errors',0)}</td></tr>"
@@ -108,13 +156,18 @@ def render_html(deals: list[dict], close_calls: list[dict], stats: dict, title: 
 {banner}<div class="stats">{stats_html}</div>
 <h2>Deals</h2>{deals_html}
 <h2>Close calls (40–50% below)</h2>{close_html}
+<h2>Collectibles: coins, watches, Hebrew books, Judaica</h2>{finds_html}
 <h2>Sources</h2><table><tr><th>Source</th><th>Status</th><th>Searches</th><th>Listings</th><th>Errors</th></tr>{src_rows}</table>
 </main></body></html>"""
 
 
-def render_email(deals: list[dict], report_url: str | None, stats: dict | None = None) -> tuple[str, str]:
+def render_email(deals: list[dict], report_url: str | None, stats: dict | None = None,
+                 finds: list[dict] | None = None) -> tuple[str, str]:
+    finds = finds or []
     subject = (f"{len(deals)} luxury deal{'s' if len(deals) != 1 else ''} in your size" if deals
                else "No new luxury deals today")
+    if finds:
+        subject += f" + {len(finds)} collectible find{'s' if len(finds) != 1 else ''}"
     items = "".join(
         f"<tr><td style='padding:10px 0;border-bottom:1px solid #eee'>"
         f"<b>{e(d['brand'])}</b> · {e(d['category_label'])}<br>"
@@ -137,5 +190,16 @@ def render_email(deals: list[dict], report_url: str | None, stats: dict | None =
         foot = (f"<p style='color:#666;font-size:13px;border-top:1px solid #eee;padding-top:8px'>"
                 f"Listings read by AI today: {reads} · Left unread: {stats.get('ai_backlog', 0):,} · "
                 f"Run time: {stats.get('run_minutes', 0)} min</p>")
-    body = f"<div style='font-family:-apple-system,Segoe UI,sans-serif;max-width:640px'><h2>{e(subject)}</h2><table width='100%'>{items}</table>{link}{foot}</div>"
+    coll = ""
+    if finds:
+        rows = "".join(f"<tr><td style='padding:10px 0;border-bottom:1px solid #eee'>{find_block(f)}</td></tr>" for f in finds[:15])
+        coll = (f"<h3>Collectibles: coins, watches, Hebrew books, Judaica</h3>"
+                f"<p style='color:#666;font-size:13px'>Picked by AI from the photos and sold-price searches. "
+                f"Treat values as a starting point and check authenticity before bidding.</p><table width='100%'>{rows}</table>")
+    if stats is not None and stats.get("collectibles"):
+        c = stats["collectibles"]
+        foot += (f"<p style='color:#666;font-size:13px'>Collectibles: {c.get('new', 0):,} new listings, "
+                 f"{c.get('photo_checked', 0):,} photo-checked, {c.get('researched', 0)} researched"
+                 f"{'' if c.get('status', 'ok') == 'ok' else ' · ' + e(str(c.get('status')))}</p>")
+    body = f"<div style='font-family:-apple-system,Segoe UI,sans-serif;max-width:640px'><h2>{e(subject)}</h2><table width='100%'>{items}</table>{coll}{link}{foot}</div>"
     return subject, body
