@@ -57,6 +57,8 @@ class FakeEbay:
 def conf():
     c = load_conf()
     c["ai"]["min_seconds_between_requests"] = 0
+    c["ai"]["gemma_seconds_between_requests"] = 0
+    c["ai"]["google_search"] = True
     return c
 
 

@@ -382,7 +382,7 @@ class Collectibles:
         except OutOfQuota:
             notes.append("in-depth looks stopped: free AI quota used up")
         if self.rai and not self.rai.search and self.stats["researched"]:
-            notes.append("no Google price lookups (not in the free allowance)")
+            notes.append("values from the AI's knowledge and eBay asking prices, no sold-price lookups")
         self.stats["status"] = "; ".join(notes) or "ok"
         self.db.commit()
         ais = {id(a): a for a in (self.ai, self.rai) if a}.values()
