@@ -313,7 +313,24 @@ def main(argv=None) -> int:
                     help="run one marketplace exactly as the daily run does, for the given brands")
     ap.add_argument("--collectibles", action="store_true",
                     help="run the collectibles step once, small (one eBay search per category, 2 in-depth looks)")
+    ap.add_argument("--raw", nargs="+", metavar="URL",
+                    help="fetch public pages once (robots.txt checked) and print status and a slice of the HTML")
     args = ap.parse_args(argv)
+    if args.raw:
+        import re as _re, time as _time
+        from .http import SESSION, allowed_by_robots
+        for u in args.raw:
+            ok = allowed_by_robots(u)
+            print("\n=== ", u, "robots allows:", ok)
+            if not ok:
+                continue
+            r = SESSION.get(u, timeout=30)
+            t = r.text
+            print("status", r.status_code, "bytes", len(t))
+            i = max(0, t.find("Current High Bid") - 4000)
+            print(_re.sub(r"\n\s*\n+", "\n", t[i:i + 6000]))
+            _time.sleep(6)
+        return 0
     cfg = load_config()
     if args.collectibles:
         probe_collectibles(cfg)
