@@ -15,9 +15,10 @@ ai:
   # Photo check: Gemma 4 models (their own large free quota on the same key; they see photos too). The two
   # Flash-Lite models that read clothing come last, only if the Gemma models are unavailable.
   triage_models: [gemma-4-31b-it, gemma-4-26b-a4b-it, gemini-3.5-flash-lite]
-  # In-depth look: Gemini 3.5 Flash first (best free model, but only a couple of dozen requests a day), then
-  # Flash-Lite. Google Search lookups are tried on each and skipped where the free allowance has none.
-  research_models: [gemini-3.5-flash, gemini-3.5-flash-lite, gemini-3.1-flash-lite]
+  # In-depth look: Gemini 2.5 Flash first because its free tier may include Google Search lookups (real sold
+  # prices beat the AI's memory), then Gemini 3.5 Flash and Flash-Lite. Search is tried on each model and
+  # skipped where the free allowance has none (3.5 Flash and the Flash-Lite models refused it on Dec 13).
+  research_models: [gemini-2.5-flash, gemini-3.5-flash, gemini-3.5-flash-lite, gemini-3.1-flash-lite]
   min_seconds_between_requests: 12
   gemma_seconds_between_requests: 25   # Gemma allows about 16,000 tokens a minute
   google_search: true          # look up sold prices with Google Search where the free tier allows
