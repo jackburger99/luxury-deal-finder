@@ -1,4 +1,5 @@
 name: Deal search
+run-name: ${{ github.event_name == 'schedule' && 'Daily deal search (scheduled start)' || inputs.backup && 'Daily deal search (backup start)' || 'Deal search (manual)' }}
 
 on:
   # GitHub cron is UTC only. 4:23 am Eastern is 08:23 UTC in summer (EDT) and 09:23 UTC in winter (EST), so both
@@ -12,9 +13,14 @@ on:
         description: "Spend Gemini's free daily quota on this run? Leave off for test runs, so the 4:23 am run has it."
         type: boolean
         default: false
+      backup:
+        description: "Started by the backup timer: run only if no deal search has run yet today (New York date)."
+        type: boolean
+        default: false
 
 permissions:
   contents: write   # only to push the live progress file to the `status` branch; main is never written
+  actions: read     # the gate looks at today's earlier runs, so the day never gets two full runs
 
 concurrency:
   group: daily-deals
@@ -33,20 +39,39 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
           CRON: ${{ github.event.schedule }}
+          BACKUP: ${{ inputs.backup }}
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
         run: |
           go=false
-          if [ "$EVENT" != "schedule" ]; then
-            go=true
-          else
+          if [ "$EVENT" = "schedule" ]; then
             min_utc=$(echo "$CRON" | awk '{print $1}')
             hour_utc=$(echo "$CRON" | awk '{print $2}')
             planned="$(date -u +%F) $(printf '%02d:%02d' "$hour_utc" "$min_utc") UTC"
             ny_hour=$(TZ=America/New_York date -d "$planned" +%H)
             echo "Entry '$CRON' was planned for $planned, which is ${ny_hour}:xx in New York."
             [ "$ny_hour" = "04" ] && go=true
+            [ "$go" = true ] || echo "Not the 4 am New York entry today; the other schedule entry covers it."
+          else
+            go=true
+          fi
+          # Once a day: a scheduled or backup start goes on only if no other deal search has actually
+          # searched yet today (New York date). Manual runs started by hand always go on.
+          if [ "$go" = true ] && { [ "$EVENT" = "schedule" ] || [ "$BACKUP" = "true" ]; }; then
+            day_start=$(date -u -d "@$(TZ=America/New_York date -d "$(TZ=America/New_York date +%F) 00:00" +%s)" +%FT%TZ)
+            ids=$(gh api "repos/$REPO/actions/workflows/daily.yml/runs?per_page=50&created=%3E%3D$day_start" \
+                    --jq ".workflow_runs[] | select(.id != $RUN_ID) | .id") || ids=""
+            for id in $ids; do
+              searched=$(gh api "repos/$REPO/actions/runs/$id/jobs" \
+                  --jq '[.jobs[] | select(.name == "run") | select(.conclusion != "skipped" and .conclusion != "cancelled")] | length') || searched=0
+              if [ "${searched:-0}" != "0" ]; then
+                echo "Run $id already searched today (New York date), so this start is skipped."
+                go=false; break
+              fi
+            done
           fi
           echo "go=$go" >> "$GITHUB_OUTPUT"
-          [ "$go" = true ] || echo "Not the 4 am New York entry today; the other schedule entry covers it."
 
   run:
     needs: gate
