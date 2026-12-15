@@ -29,6 +29,7 @@ concurrency:
 jobs:
   gate:
     runs-on: ubuntu-latest
+    timeout-minutes: 240
     outputs:
       go: ${{ steps.g.outputs.go }}
     steps:
@@ -72,6 +73,17 @@ jobs:
             done
           fi
           echo "go=$go" >> "$GITHUB_OUTPUT"
+          # Gemini's free daily quota resets at midnight Pacific (3 am New York). GitHub sometimes fires the
+          # schedule hours early (Dec 15: 1:47 am), when yesterday's quota is already spent, so a daily start
+          # waits until just after the reset before searching.
+          if [ "$go" = true ] && { [ "$EVENT" = "schedule" ] || [ "$BACKUP" = "true" ]; }; then
+            reset=$(TZ=America/New_York date -d "$(TZ=America/New_York date +%F) 03:02" +%s)
+            wait=$(( reset - $(date +%s) ))
+            if [ "$wait" -gt 0 ]; then
+              echo "Waiting $((wait / 60)) minutes for Gemini's daily quota to reset (3 am New York)."
+              sleep "$wait"
+            fi
+          fi
 
   run:
     needs: gate
