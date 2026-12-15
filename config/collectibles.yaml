@@ -9,7 +9,7 @@
 #      sold prices, and eBay asking prices for the same item;
 #   5. puts likely bargains in their own email section, with value range, confidence and a caveat.
 # Each listing is looked at once; caps keep it to a few dozen free Gemini requests a day.
-enabled: true
+enabled: false   # Dec 15: paused at Jack's request ("hold off on the separate search for now"). Set to true to bring it back.
 
 ai:
   # Photo check: Gemma 4 models (their own large free quota on the same key; they see photos too). The two
