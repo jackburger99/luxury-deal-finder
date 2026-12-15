@@ -151,10 +151,14 @@ class EbaySource(Source):
                 {"sort": "newlyListed", "filter": base_filter},
                 {"sort": "endingSoonest", "filter": base_filter + ",buyingOptions:{AUCTION}"},
             ]
-            for p in passes:
+            # eBay's search takes only one category ID per request ("Currently, you can pass in only one
+            # category ID per request"; two IDs give HTTP 400), so a category with several IDs is searched once per ID.
+            cat_ids = [c.strip() for c in str(self.cfg.category(cat).get("ebay_category_ids") or "").split(",")
+                       if c.strip()] or [None]
+            for p, cat_id in ((p, c) for p in passes for c in cat_ids):
                 params = {"q": f"{brand.name} {query}", "limit": limit, **p}
-                if self.cfg.category(cat).get("ebay_category_ids"):
-                    params["category_ids"] = str(self.cfg.category(cat)["ebay_category_ids"])
+                if cat_id:
+                    params["category_ids"] = cat_id
                 try:
                     data = self._get("/buy/browse/v1/item_summary/search", params)
                 except Exception as e:  # keep going on one bad query

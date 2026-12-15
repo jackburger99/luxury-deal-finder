@@ -188,3 +188,20 @@ def test_shorts_are_not_trousers():
     assert is_shorts("Alexander McQueen Logo Tape Short Black")
     assert is_shorts("Brioni Bermuda shorts") and is_shorts("Loro Piana swim trunks")
     assert not is_shorts("Charvet short sleeve shirt") and not is_shorts("Kiton black wool trousers")
+
+
+def test_ebay_one_category_id_per_request(tmp_path, monkeypatch):
+    """eBay's search accepts only one category ID per request (two give HTTP 400), so the bags
+    category, which lists two, is searched once per ID."""
+    from dealfinder.db import DB
+    from dealfinder.sources.ebay import EbaySource
+    db = DB(tmp_path / "t.db")
+    e = EbaySource(CFG, db)
+    sent = []
+    e._get = lambda path, params=None: sent.append(dict(params)) or {"itemSummaries": []}
+    monkeypatch.setattr(e.cfg, "search_pairs", lambda: [(type("B", (), {"name": "Orciani"})(), "bag", "leather bag")])
+    list(e.search())
+    ids = [p.get("category_ids") for p in sent]
+    assert ids and all(i and "," not in i for i in ids)
+    assert sorted(set(ids)) == sorted(str(CFG.category("bag")["ebay_category_ids"]).split(","))
+    assert len(sent) == 2 * len(set(ids))   # newest and ending-soonest passes for each ID
