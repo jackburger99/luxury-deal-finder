@@ -91,7 +91,7 @@ def test_jsonld():
 def test_search_pairs():
     pairs = CFG.search_pairs()
     assert pairs[0][0].tier == 1
-    assert len(pairs) > 300
+    assert len(pairs) > 250
 
 
 def test_source_mappers(tmp_path):

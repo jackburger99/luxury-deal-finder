@@ -69,6 +69,8 @@ def prefilter(l: Listing, price_usd: Optional[float], cfg: Config) -> PrefilterR
     cat = l.category_hint or guess_category(l.title)
     if cat is None:
         return PrefilterResult(False, "not one of the six item types")
+    if cfg.paused(cat):
+        return PrefilterResult(False, f"{cat} paused")
 
     if cat in ("trousers", "suit") and is_shorts(l.title):
         return PrefilterResult(False, "shorts are not trousers")

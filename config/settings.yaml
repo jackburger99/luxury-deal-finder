@@ -46,6 +46,7 @@ categories:
     allowed_materials: [leather, suede, exotic_leather]
   bag:
     label: Men's leather bag
+    paused: true                  # Dec 15: paused at Jack's request. Set to false to search bags again.
     queries: [leather bag]
     # eBay searches look only in its Men's Bags (52357) and Luggage (16080) categories, so women's handbags never come back.
     ebay_category_ids: "52357,16080"
@@ -62,6 +63,16 @@ categories:
                           bucket bag, crossbody purse, crossbody handbag]
     allowed_materials: [leather, suede, exotic_leather]
     require_handmade: false       # true = only bags the listing calls handmade, hand-stitched or bespoke
+
+# Like / dislike buttons in the daily email. Each tap opens a short email to yourself; press Send. The next run
+# reads those emails (only ones whose subject starts with "Dealvote", sent from your own address) and learns
+# which styles you like. Ranking and hiding start once there are enough votes.
+taste:
+  enabled: true
+  min_votes: 20                 # total taps before the email starts ranking by your taste
+  min_each: 5                   # and at least this many likes and this many dislikes
+  hide_below: -1.5              # deals that score this low (look like ones you passed on) are left out of the email
+  lookback_days: 120
 
 # Words that disqualify a listing before any AI reading (saves money).
 exclude_keywords:

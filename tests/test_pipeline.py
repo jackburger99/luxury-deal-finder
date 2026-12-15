@@ -122,8 +122,9 @@ class ShopSource(FixtureSource):
     name = "store_feeds"
 
 
-def test_bad_matches_from_first_real_run_are_gone(tmp_path):
+def test_bad_matches_from_first_real_run_are_gone(tmp_path, monkeypatch):
     """The first live run flagged wash bags, canvas totes and a shop's full-price catalogue as deals."""
+    monkeypatch.setitem(CFG.settings["categories"]["bag"], "paused", False)   # bags are paused in settings
     db = DB(tmp_path / "t.db")
     briefcases = [bag(i, 1500 + i * 20, source="store_feeds") for i in range(12)]
     wash_bag = bag(50, 375, item_type="toiletry_bag", source="store_feeds")

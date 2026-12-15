@@ -75,11 +75,17 @@ class Config:
     def source(self, name: str) -> dict[str, Any]:
         return self.settings.get("sources", {}).get(name, {})
 
+    def paused(self, cat: str | None) -> bool:
+        """A category with `paused: true` is not searched, read or emailed; its settings stay for later."""
+        return bool(cat) and bool((self.settings.get("categories", {}).get(cat) or {}).get("paused"))
+
     def search_pairs(self) -> list[tuple[Brand, str, str]]:
         """Every (brand, category, query) combination to search, tier 1 first."""
         pairs = []
         for b in sorted(self.brands, key=lambda x: (x.tier, x.name)):
             for cat in b.categories:
+                if self.paused(cat):
+                    continue
                 for q in self.category(cat)["queries"]:
                     pairs.append((b, cat, q))
         return pairs

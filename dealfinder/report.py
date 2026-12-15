@@ -163,7 +163,9 @@ def render_html(deals: list[dict], close_calls: list[dict], stats: dict, title: 
 
 
 def render_email(deals: list[dict], report_url: str | None, stats: dict | None = None,
-                 finds: list[dict] | None = None) -> tuple[str, str]:
+                 finds: list[dict] | None = None, vote_to: str | None = None,
+                 taste: dict | None = None) -> tuple[str, str]:
+    from .taste import vote_links
     finds = finds or []
     subject = (f"{len(deals)} luxury deal{'s' if len(deals) != 1 else ''} in your size" if deals
                else "No new luxury deals today")
@@ -177,6 +179,7 @@ def render_email(deals: list[dict], report_url: str | None, stats: dict | None =
         f"<b style='color:#1f7a4d'>{d['discount_pct']:.0f}% below</b><br>"
         f"<span style='color:#666'>{e(d.get('condition_label',''))} · {e(d.get('size_note') or '')} · {e(d.get('site') or '')}</span>"
         + "".join(f"<br><span style='color:#a15c00'>⚑ {e(f)}</span>" for f in (d.get('red_flags') or []))
+        + vote_links(d, vote_to)
         + "</td></tr>"
         for d in deals
     )
@@ -202,5 +205,17 @@ def render_email(deals: list[dict], report_url: str | None, stats: dict | None =
         foot += (f"<p style='color:#666;font-size:13px'>Collectibles: {c.get('new', 0):,} new listings, "
                  f"{c.get('photo_checked', 0):,} photo-checked, {c.get('researched', 0)} researched"
                  f"{'' if c.get('status', 'ok') == 'ok' else ' · ' + e(str(c.get('status')))}</p>")
-    body = f"<div style='font-family:-apple-system,Segoe UI,sans-serif;max-width:640px'><h2>{e(subject)}</h2><table width='100%'>{items}</table>{coll}{link}{foot}</div>"
+    intro = ""
+    if vote_to and deals:
+        t = taste or {}
+        if t.get("ready"):
+            note = (f"Sorted by your taste, from {t.get('likes', 0)} likes and {t.get('passes', 0)} passes."
+                    + (f" {t['hidden']} deal{'s' if t['hidden'] != 1 else ''} that look like ones you passed on "
+                       f"{'were' if t['hidden'] != 1 else 'was'} left out." if t.get("hidden") else ""))
+        else:
+            note = (f"Tap 👍 or 👎 under a deal, then press Send on the email that opens. So far: "
+                    f"{t.get('likes', 0)} likes, {t.get('passes', 0)} passes. Sorting by your taste starts after "
+                    f"20 taps, with at least 5 of each.")
+        intro = f"<p style='color:#666;font-size:13px'>{e(note)}</p>"
+    body = f"<div style='font-family:-apple-system,Segoe UI,sans-serif;max-width:640px'><h2>{e(subject)}</h2>{intro}<table width='100%'>{items}</table>{coll}{link}{foot}</div>"
     return subject, body

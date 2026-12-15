@@ -25,6 +25,7 @@ from .db import DB, now_iso
 from .extract import Extractor
 from .models import CATEGORIES, Listing, condition_rank
 from .notify import email_configured, send_email
+from .taste import Taste
 from .prefilter import guess_category, is_shorts, prefilter, to_usd
 from .titlesize import clearly_wrong_size
 from .textnorm import contains_phrase, normalize
@@ -166,6 +167,8 @@ def _recheck_pending(cfg: Config, db: DB, rows: list, stats: dict) -> list:
         except (TypeError, ValueError):
             ranked.append(((2, n), r))
             continue
+        if cfg.paused(l.category_hint or guess_category(l.title)):
+            continue      # paused category: left waiting (not rejected) so it can be read if turned back on
         res = prefilter(l, r["price_usd"], cfg)
         if not res.ok:
             db.mark_rejected(r["key"], res.reason)
@@ -257,6 +260,8 @@ def find_deals(cfg: Config, db: DB, run_started: str) -> tuple[list[dict], list[
     deals, close = [], []
     for row in db.candidates(run_started):
         cat = row["category"]
+        if cfg.paused(cat):
+            continue
         if cat in ("trousers", "suit") and (row["item_type"] == "shorts" or is_shorts(row["title"])):
             continue   # shorts read as trousers on an earlier run
         crules = cfg.category(cat)
@@ -291,7 +296,7 @@ def find_deals(cfg: Config, db: DB, run_started: str) -> tuple[list[dict], list[
             continue
         d = {
             "key": row["key"], "url": row["url"], "title": row["title"], "site": row["site"],
-            "brand": row["brand"], "tier": row["tier"], "category": cat,
+            "brand": row["brand"], "tier": row["tier"], "category": cat, "color": row["color"],
             "category_label": cfg.category(cat)["label"],
             "price": row["price_usd"], "baseline": v.baseline, "basis": v.basis or "; ".join(v.notes),
             "n_comps": v.n_comps, "retail": v.retail, "discount_pct": pct,
@@ -336,6 +341,10 @@ def run(cfg: Config, db: DB, sources: list[Source], extractor: Extractor,
 
 def _run(cfg: Config, db: DB, sources: list[Source], extractor: Extractor, out_dir: Path, send: bool,
          stats: dict, run_id, started, deadline, t0) -> dict:
+    taste = Taste(db, cfg.settings.get("taste"))
+    if send and (cfg.settings.get("taste") or {}).get("enabled", True):
+        stats["taste"] = taste.read_votes_from_gmail()
+        log.info("taste votes: %s", stats["taste"])
     by_name = collect(cfg, db, sources, stats)
     coll = run_collectibles(db, by_name, stats)
     read_new_listings(cfg, db, extractor, by_name, stats, deadline)
@@ -370,12 +379,16 @@ def _run(cfg: Config, db: DB, sources: list[Source], extractor: Extractor, out_d
 
     fresh = [d for d in deals if not d.get("alerted_at")]
     fresh_finds = [f for f in finds if not f.get("alerted_at")]
+    shown, tinfo = taste.apply(fresh)
+    stats["taste_info"] = tinfo
     if send:
         stats["run_minutes"] = round((time.time() - t0) / 60)
         progress.note("sending email")
-        subject, body = render_email(fresh, os.environ.get("REPORT_URL"), stats, fresh_finds)
+        subject, body = render_email(shown, os.environ.get("REPORT_URL"), stats, fresh_finds,
+                                     vote_to=os.environ.get("SMTP_USER"), taste=tinfo)
         sent = send_email(subject, body)
         if sent:
+            taste.remember(shown)
             db.mark_alerted([d["key"] for d in fresh])
             if coll:
                 coll.mark_alerted([f["key"] for f in fresh_finds])
