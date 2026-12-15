@@ -115,6 +115,25 @@ def test_gemini_daily_quota_switches_model_then_stops():
     assert out[0].data is None and ex.exhausted
 
 
+def test_gemini_model_comes_back_after_the_pacific_midnight_reset():
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    from dealfinder.gemini import GeminiExtractor, next_quota_reset
+    pt = ZoneInfo("America/Los_Angeles")
+    before = datetime(2026, 12, 14, 23, 30, tzinfo=pt).timestamp()   # 2:30 AM in New York
+    assert next_quota_reset(before) == datetime(2026, 12, 15, 0, 1, tzinfo=pt).timestamp()
+    daily = FakeResp(429, {"error": {"code": 429, "message": "quota", "details": [
+        {"@type": "type.googleapis.com/google.rpc.QuotaFailure",
+         "violations": [{"quotaId": "GenerateRequestsPerDayPerProjectPerModel-FreeTier"}]}]}})
+    now = [before]
+    s = FakeSession([daily, answer([rec(1)])])
+    ex = GeminiExtractor(["m1"], api_key="k", session=s, sleep=lambda x: None, min_interval=0,
+                         clock=lambda: now[0])
+    assert ex.extract_batch(items(1))[0].data is None and ex.exhausted     # yesterday's quota is gone
+    now[0] = before + 40 * 60                                               # 3:10 AM in New York
+    assert not ex.exhausted and ex.extract_batch(items(1))[0].data          # the new day's quota is used
+
+
 def test_gemini_per_minute_limit_waits_and_retries():
     waits = []
     from dealfinder.gemini import GeminiExtractor

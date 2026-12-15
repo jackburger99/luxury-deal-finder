@@ -5,6 +5,8 @@ minute, so this reader:
   * puts several listings in one request (batch_size), multiplying daily capacity,
   * waits between requests (min_seconds_between_requests),
   * moves to the next model in the list when one model's daily quota is used up,
+  * brings that model back once Google's daily quota resets (midnight Pacific time), so a run
+    that starts before the reset still gets the new day's allowance,
   * stops cleanly when every model is used up; unread listings are read tomorrow.
 
 Note: on the free tier Google may use the text sent (public listing text here) to
@@ -17,7 +19,9 @@ import logging
 import os
 import re
 import time
+from datetime import datetime, timedelta
 from typing import Any, Optional
+from zoneinfo import ZoneInfo
 
 import requests
 
@@ -27,6 +31,15 @@ from .models import Listing
 log = logging.getLogger(__name__)
 
 API = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+
+PACIFIC = ZoneInfo("America/Los_Angeles")
+
+
+def next_quota_reset(now: float) -> float:
+    """Unix time of the next midnight Pacific, when Gemini's per-day free quotas reset."""
+    local = datetime.fromtimestamp(now, PACIFIC)
+    nxt = datetime(local.year, local.month, local.day, tzinfo=PACIFIC) + timedelta(days=1)
+    return nxt.timestamp() + 60      # a minute's margin
 
 
 def _to_json_schema(node: Any) -> Any:
@@ -76,8 +89,10 @@ class GeminiExtractor:
                  max_requests_per_model: int = 450, min_interval: float = 6.0,
                  gemma_min_interval: float = 40.0, gemma_char_limit: int = 1500,
                  api_key: Optional[str] = None, session: Optional[requests.Session] = None,
-                 sleep=time.sleep):
+                 sleep=time.sleep, clock=time.time):
         self.api_key = api_key or os.environ["GEMINI_API_KEY"]
+        self.clock = clock
+        self.dead_until: dict[str, float] = {}   # models whose daily quota is used up, until the reset
         self.models = list(models)
         self.batch_size = max(1, int(batch_size))
         self.char_limit = char_limit
@@ -151,6 +166,16 @@ class GeminiExtractor:
 
     # ---------------------------------------------------------- internals
     def _alive(self) -> list[str]:
+        now = self.clock()
+        for m, until in list(self.dead_until.items()):
+            if now >= until:            # a new quota day has started: the model is usable again
+                del self.dead_until[m]
+                self.dead.discard(m)
+                self.used[m] = 0
+                log.info("gemini %s: new quota day, using it again", m)
+        for m in self.models:           # the day's request cap reached: also wait for the reset
+            if self.used[m] >= self.max_requests_per_model and m not in self.dead_until:
+                self.dead_until[m] = next_quota_reset(now)
         return [m for m in self.models if m not in self.dead and self.used[m] < self.max_requests_per_model]
 
     def _model(self) -> Optional[str]:
@@ -222,6 +247,7 @@ class GeminiExtractor:
                 if _is_daily(err):
                     log.info("gemini %s: daily free quota used up; trying next model", model)
                     self.dead.add(model)
+                    self.dead_until[model] = next_quota_reset(self.clock())
                 else:
                     self.used[model] = max(0, self.used[model] - 1)   # a refused request used none of the day's quota
                     n = self.strikes[model] = self.strikes.get(model, 0) + 1
