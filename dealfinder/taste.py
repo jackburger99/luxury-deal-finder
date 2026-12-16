@@ -45,9 +45,14 @@ CREATE TABLE IF NOT EXISTS taste_votes (
     msg_id TEXT PRIMARY KEY,
     ref TEXT NOT NULL,
     vote INTEGER NOT NULL,
-    voted_at TEXT NOT NULL
+    voted_at TEXT NOT NULL,
+    reason TEXT
 );
 """
+
+REASON_LABEL = "Why? (optional, type it here):"
+ABOUT_LABEL = "About:"
+REASON_WEIGHT = 3          # a feature named in the reason counts this many times for that vote
 
 STOP = set("""a an and the for with of in on to by from new used mens men man s size sz us eu uk it
 vintage authentic genuine made italy rare nwt nwot nib euc vguc great good excellent condition""".split())
@@ -85,6 +90,9 @@ class Taste:
         self.conf = {"enabled": True, "min_votes": 20, "min_each": 5, "hide_below": -1.5, "lookback_days": 120,
                      **(settings or {})}
         db.conn.executescript(SCHEMA)
+        cols = {r[1] for r in db.conn.execute("PRAGMA table_info(taste_votes)")}
+        if "reason" not in cols:          # tables made before reasons were added
+            db.conn.execute("ALTER TABLE taste_votes ADD COLUMN reason TEXT")
         self._model: Optional[dict] = None
 
     # ------------------------------------------------------------ votes
@@ -92,10 +100,11 @@ class Taste:
         v = list(self._latest_votes().values())
         return v.count(1), v.count(-1)
 
-    def add_vote(self, msg_id: str, ref: str, vote: int, voted_at: str) -> bool:
+    def add_vote(self, msg_id: str, ref: str, vote: int, voted_at: str, reason: str = "") -> bool:
         if not self.db.conn.execute("SELECT 1 FROM deal_refs WHERE ref=?", (ref,)).fetchone():
             return False
-        cur = self.db.conn.execute("INSERT OR IGNORE INTO taste_votes VALUES (?,?,?,?)", (msg_id, ref, vote, voted_at))
+        cur = self.db.conn.execute("INSERT OR IGNORE INTO taste_votes (msg_id, ref, vote, voted_at, reason) "
+                                   "VALUES (?,?,?,?,?)", (msg_id, ref, vote, voted_at, (reason or "")[:500]))
         self._model = None
         return cur.rowcount > 0
 
@@ -116,7 +125,7 @@ class Taste:
             typ, data = m.uid("SEARCH", "X-GM-RAW", f'"subject:{SUBJECT_WORD} newer_than:{days}d"')
             uids = (data[0] or b"").split() if typ == "OK" else []
             for uid in uids:
-                typ, msg = m.uid("FETCH", uid, "(BODY.PEEK[HEADER.FIELDS (SUBJECT FROM MESSAGE-ID DATE)])")
+                typ, msg = m.uid("FETCH", uid, "(BODY.PEEK[])")
                 if typ != "OK" or not msg or not isinstance(msg[0], tuple):
                     continue
                 stats["found"] += 1
@@ -131,7 +140,7 @@ class Taste:
                     when = email.utils.parsedate_to_datetime(h.get("Date")).astimezone(timezone.utc).isoformat()
                 except (TypeError, ValueError):
                     when = datetime.now(timezone.utc).isoformat()
-                if self.add_vote(msg_id, hit.group(2).lower(), VOTES[hit.group(1).lower()], when):
+                if self.add_vote(msg_id, hit.group(2).lower(), VOTES[hit.group(1).lower()], when, reason_of(h)):
                     stats["new"] += 1
                 m.uid("STORE", uid, "-X-GM-LABELS", "(\\Inbox)")     # out of the inbox; still in All Mail
             m.logout()
@@ -151,16 +160,26 @@ class Taste:
                                   json.dumps(features(d)), now))
         self.db.commit()
 
+    def _latest_rows(self) -> dict[str, Any]:
+        rows = self.db.conn.execute("SELECT ref, vote, voted_at, reason FROM taste_votes ORDER BY voted_at").fetchall()
+        return {r["ref"]: r for r in rows}      # the latest tap on a deal wins
+
     def _latest_votes(self) -> dict[str, int]:
-        rows = self.db.conn.execute("SELECT ref, vote, voted_at FROM taste_votes ORDER BY voted_at").fetchall()
-        return {r["ref"]: r["vote"] for r in rows}      # the latest tap on a deal wins
+        return {ref: r["vote"] for ref, r in self._latest_rows().items()}
+
+    def reasons(self, limit: int = 5) -> list[tuple[int, str]]:
+        rows = self.db.conn.execute("SELECT vote, reason FROM taste_votes WHERE reason IS NOT NULL AND reason != '' "
+                                    "ORDER BY voted_at DESC LIMIT ?", (limit,)).fetchall()
+        return [(r["vote"], r["reason"]) for r in rows]
 
     def model(self) -> dict:
         if self._model is not None:
             return self._model
-        votes = self._latest_votes()
+        latest = self._latest_rows()
+        votes = {ref: r["vote"] for ref, r in latest.items()}
         likes, passes, n_like, n_pass = {}, {}, 0, 0
-        for ref, vote in votes.items():
+        for ref, vr in latest.items():
+            vote = vr["vote"]
             row = self.db.conn.execute("SELECT features FROM deal_refs WHERE ref=?", (ref,)).fetchone()
             if not row:
                 continue
@@ -169,8 +188,8 @@ class Taste:
                 n_like += 1
             else:
                 n_pass += 1
-            for f in set(json.loads(row["features"])):
-                bucket[f] = bucket.get(f, 0) + 1
+            for f, w in weighted_features(json.loads(row["features"]), vr["reason"] or "").items():
+                bucket[f] = bucket.get(f, 0) + w
         ready = (n_like + n_pass >= int(self.conf["min_votes"]) and n_like >= int(self.conf["min_each"])
                  and n_pass >= int(self.conf["min_each"]))
         self._model = {"likes": likes, "passes": passes, "n_like": n_like, "n_pass": n_pass, "ready": ready,
@@ -212,12 +231,53 @@ class Taste:
         return keep, info
 
 
+def reason_words(text: str) -> list[str]:
+    return [w for w in normalize(text or "").split() if len(w) >= 3 and w not in STOP and not w.isdigit()]
+
+
+def weighted_features(feats: list[str], reason: str) -> dict[str, int]:
+    """A deal's features for one vote. Features the reason names (\"too brown\", \"love the monk strap\")
+    count REASON_WEIGHT times, and the reason's own words are learned too, so later titles with them match."""
+    words = set(reason_words(reason))
+    out: dict[str, int] = {}
+    for f in set(feats):
+        value = f.split(":", 1)[1].replace("_", " ")
+        named = bool(words) and all(t in words for t in normalize(value).split() if t)
+        out[f] = REASON_WEIGHT if named else 1
+    for w in words:
+        out.setdefault(f"word:{w}", 1)
+    return out
+
+
+def reason_of(msg) -> str:
+    """The reason typed in a vote email: the text after the 'Why?' line, without the template and signature."""
+    part = msg
+    if msg.is_multipart():
+        part = next((p for p in msg.walk() if p.get_content_type() == "text/plain"), None)
+        if part is None:
+            return ""
+    try:
+        text = part.get_payload(decode=True).decode(part.get_content_charset() or "utf-8", "replace")
+    except Exception:
+        return ""
+    keep = []
+    for line in text.splitlines():
+        s = line.strip()
+        if s.startswith(ABOUT_LABEL) or s.startswith("--") or s.lower().startswith("sent from my") or s.startswith(">"):
+            break
+        if s.startswith("Why?"):
+            s = s.split(":", 1)[1].strip() if ":" in s else ""
+        if s:
+            keep.append(s)
+    return " ".join(keep)[:500]
+
+
 def vote_links(d: dict, to: Optional[str]) -> str:
     """The two tap targets under a deal in the email (empty when there is no address to send to)."""
     if not to:
         return ""
     ref = ref_for(d["key"])
-    body = quote(f"Just press Send. ({(d.get('brand') or '')}: {(d.get('title') or '')[:80]})")
+    body = quote(f"{REASON_LABEL} \n\n\n{ABOUT_LABEL} {(d.get('brand') or '')}: {(d.get('title') or '')[:80]}")
     link = lambda kind: f"mailto:{quote(to, safe='@')}?subject={quote(f'{SUBJECT_WORD} {kind} {ref}')}&body={body}"
     style = ("display:inline-block;margin:6px 8px 0 0;padding:5px 12px;border:1px solid #ccc;border-radius:14px;"
              "text-decoration:none;color:#1d1d1f;font-size:14px")

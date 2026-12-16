@@ -171,18 +171,29 @@ def render_email(deals: list[dict], report_url: str | None, stats: dict | None =
                else "No new luxury deals today")
     if finds:
         subject += f" + {len(finds)} collectible find{'s' if len(finds) != 1 else ''}"
-    items = "".join(
-        f"<tr><td style='padding:10px 0;border-bottom:1px solid #eee'>"
-        f"<b>{e(d['brand'])}</b> · {e(d['category_label'])}<br>"
-        f"<a href='{e(d['url'])}'>{e(d['title'][:120])}</a><br>"
-        f"<b>{money(d['price'])}</b> vs {money(d.get('baseline') or d.get('retail'))} typical, "
-        f"<b style='color:#1f7a4d'>{d['discount_pct']:.0f}% below</b><br>"
-        f"<span style='color:#666'>{e(d.get('condition_label',''))} · {e(d.get('size_note') or '')} · {e(d.get('site') or '')}</span>"
-        + "".join(f"<br><span style='color:#a15c00'>⚑ {e(f)}</span>" for f in (d.get('red_flags') or []))
-        + vote_links(d, vote_to)
-        + "</td></tr>"
-        for d in deals
-    )
+    def row(d: dict) -> str:
+        return (f"<tr><td style='padding:10px 0;border-bottom:1px solid #eee'>"
+                f"<b>{e(d['brand'])}</b>{' · ' + e(d['item_type']) if d.get('item_type') else ''}<br>"
+                f"<a href='{e(d['url'])}'>{e(d['title'][:120])}</a><br>"
+                f"<b>{money(d['price'])}</b> vs {money(d.get('baseline') or d.get('retail'))} typical, "
+                f"<b style='color:#1f7a4d'>{d['discount_pct']:.0f}% below</b><br>"
+                f"<span style='color:#666'>{e(d.get('condition_label',''))} · {e(d.get('size_note') or '')} · {e(d.get('site') or '')}</span>"
+                + "".join(f"<br><span style='color:#a15c00'>⚑ {e(f)}</span>" for f in (d.get('red_flags') or []))
+                + vote_links(d, vote_to)
+                + "</td></tr>")
+
+    # Grouped by item type (an email can't re-sort when tapped), in a fixed order, with a count line on top.
+    order = ["suit", "dress_shirt", "trousers", "dress_shoes", "belt", "bag"]
+    groups: dict[str, list[dict]] = {}
+    for d in deals:
+        groups.setdefault(d.get("category") or "other", []).append(d)
+    cats = sorted(groups, key=lambda c: order.index(c) if c in order else len(order))
+    toc = " · ".join(f"{e(groups[c][0].get('category_label') or c)} {len(groups[c])}" for c in cats)
+    items = (f"<tr><td style='color:#666;font-size:13px;padding-bottom:6px'>By type: {toc}</td></tr>" if len(cats) > 1 else "")
+    for c in cats:
+        items += (f"<tr><td style='padding:18px 0 4px;font-size:17px;font-weight:700;border-bottom:2px solid #1d1d1f'>"
+                  f"{e(groups[c][0].get('category_label') or c)} ({len(groups[c])})</td></tr>")
+        items += "".join(row(d) for d in groups[c])
     link = f"<p><a href='{e(report_url)}'>Full report</a></p>" if report_url else ""
     if not deals:
         items = "<tr><td>The search ran. Nothing new was 50% or more below comparable items.</td></tr>"

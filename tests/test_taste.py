@@ -80,3 +80,19 @@ def test_paused_category_is_not_searched_or_read():
     cfg = load_config()
     assert cfg.paused("bag")
     assert all(cat != "bag" for _, cat, _ in cfg.search_pairs())
+
+
+def test_reason_is_read_and_weighs_named_features(tmp_path, monkeypatch):
+    from email.message import EmailMessage
+    from dealfinder.taste import reason_of, weighted_features
+    m = EmailMessage()
+    m.set_content("Why? (optional, type it here): too brown\nand too shiny\n\nAbout: Zegna: brown suit\n\nSent from my iPhone")
+    assert reason_of(m) == "too brown and too shiny"
+    w = weighted_features(["color:brown", "brand:zegna", "word:suit"], "too brown and too shiny")
+    assert w["color:brown"] == 3 and w["brand:zegna"] == 1 and w["word:shiny"] == 1
+
+
+def test_email_grouped_by_type(tmp_path):
+    ds = [deal(1), {**deal(2), "category": "belt", "category_label": "Black leather belt"}, deal(3)]
+    _, body = render_email(ds, None, {})
+    assert body.index("Full suit (2)") < body.index("Black leather belt (1)") and "By type:" in body
