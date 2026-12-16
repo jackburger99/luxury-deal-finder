@@ -96,3 +96,72 @@ def test_email_grouped_by_type(tmp_path):
     ds = [deal(1), {**deal(2), "category": "belt", "category_label": "Black leather belt"}, deal(3)]
     _, body = render_email(ds, None, {})
     assert body.index("Full suit (2)") < body.index("Black leather belt (1)") and "By type:" in body
+
+
+class FakeCF:
+    """Stands in for the Cloudflare API and the vote page."""
+    def __init__(self, keys=None, has_sub=True):
+        self.calls, self.keys, self.has_sub = [], keys or [], has_sub
+        self.headers = {}
+
+    def request(self, method, url, **kw):
+        import json as _j
+        path = url.split("/accounts/acct", 1)[1]
+        self.calls.append((method, path.split("?")[0]))
+        res = {"success": True, "result": None}
+        if path == "/workers/subdomain":
+            res["result"] = {"subdomain": "jack"} if (self.has_sub or method == "PUT") else None
+            if method == "GET" and not self.has_sub:
+                return R(404, {"success": False, "errors": [{"code": 10007}]})
+        elif path.startswith("/storage/kv/namespaces?"):
+            res["result"] = [{"id": "ns1", "title": "deal-votes"}]
+        elif path.startswith("/storage/kv/namespaces/ns1/keys"):
+            res["result"], res["result_info"] = self.keys, {"cursor": ""}
+        elif path.startswith("/workers/scripts/deal-votes") and method == "PUT":
+            meta = _j.loads(kw["files"]["metadata"][1])
+            assert {b["type"] for b in meta["bindings"]} == {"kv_namespace", "secret_text"}
+            assert b"VOTE_KEY" in kw["files"]["worker.js"][1]
+        return R(200, res)
+
+
+class R:
+    def __init__(self, code, body, text="ok"):
+        self.status_code, self._b, self.text = code, body, text
+    def json(self): return self._b
+
+
+def test_one_tap_voting_setup_links_and_reading(tmp_path, monkeypatch):
+    from dealfinder import votes_web
+    monkeypatch.setattr(votes_web.requests, "get", lambda url, timeout: R(200, {}, "ok"))
+    db = DB(tmp_path / "d.db")
+    t = Taste(db)
+    ds = [deal(1), deal(2)]
+    t.remember(ds)
+    r1, r2 = ref_for("ebay:1"), ref_for("ebay:2")
+    keys = [{"name": "v:1765900000000:aaaaaa", "metadata": {"r": r1, "v": "like", "at": "2026-12-16T10:00:00Z", "why": ""}},
+            {"name": "v:1765900000001:bbbbbb", "metadata": {"r": r2, "v": "pass", "at": "2026-12-16T10:01:00Z", "why": "too shiny"}},
+            {"name": "v:1765900000002:cccccc", "metadata": {"r": "0000000000", "v": "like", "at": "x"}}]
+    cf = FakeCF(keys, has_sub=False)
+    site = votes_web.VoteSite("tok", "acct", session=cf)
+    assert site.setup(wait_seconds=0) and site.ready
+    assert ("PUT", "/workers/subdomain") in cf.calls          # a new account gets a workers.dev name
+    st = t.read_votes_from_web(site)
+    assert (st["new"], st["reasons"], st["ignored"]) == (2, 1, 1) and (st["likes"], st["passes"]) == (1, 1)
+    keys[0]["metadata"]["why"] = "great color"                 # a reason typed later still counts
+    st = t.read_votes_from_web(site)
+    assert st["new"] == 0 and st["reasons"] == 1
+    assert t.read_votes_from_web(site)["reasons"] == 0         # and only once
+    _, body = render_email(ds, None, {}, vote_to="me@example.com", taste={}, vote_site=site)
+    like = votes_web.vote_url(site.base, site.key, r1, "like")
+    assert like.replace("&", "&amp;") in body or like in body
+    assert "Dealvote" not in body and "add a reason on the page" in body
+    assert "tok" not in body and site.key not in body
+
+
+def test_vote_page_down_falls_back_to_email_links(tmp_path, monkeypatch):
+    from dealfinder import votes_web
+    monkeypatch.setattr(votes_web.requests, "get", lambda url, timeout: R(503, {}, "no"))
+    site = votes_web.VoteSite("tok", "acct", session=FakeCF())
+    assert not site.setup(wait_seconds=0) and not site.ready
+    _, body = render_email([deal(1)], None, {}, vote_to="me@example.com", taste={}, vote_site=site)
+    assert "Dealvote%20like%20" in body and "press Send" in body

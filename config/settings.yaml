@@ -90,6 +90,7 @@ taste:
   min_each: 5                   # and at least this many likes and this many dislikes
   hide_below: null              # Dec 16: nothing is hidden; deals like ones you passed on just go lower in the list
   lookback_days: 120
+  one_tap: true                 # 👍/👎 save with one tap once the CLOUDFLARE_WORKERS_TOKEN secret is set (free Worker)
 
 # Words that disqualify a listing before any AI reading (saves money).
 exclude_keywords:

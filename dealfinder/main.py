@@ -28,6 +28,7 @@ from .extract import Extractor
 from .models import CATEGORIES, Listing, condition_rank
 from .notify import email_configured, send_email
 from .taste import Taste
+from . import votes_web
 from .prefilter import guess_category, is_shorts, prefilter, to_usd
 from .titlesize import clearly_wrong_size
 from .textnorm import contains_phrase, normalize
@@ -475,9 +476,16 @@ def run(cfg: Config, db: DB, sources: list[Source], extractor: Extractor,
 def _run(cfg: Config, db: DB, sources: list[Source], extractor: Extractor, out_dir: Path, send: bool,
          stats: dict, run_id, started, deadline, t0) -> dict:
     taste = Taste(db, cfg.settings.get("taste"))
+    vote_site = None
     if send and (cfg.settings.get("taste") or {}).get("enabled", True):
         stats["taste"] = taste.read_votes_from_gmail()
         log.info("taste votes: %s", stats["taste"])
+        vote_site = votes_web.from_env(cfg.settings.get("taste"))
+        if vote_site is not None:
+            stats["one_tap"] = vote_site.status
+            if vote_site.ns:
+                stats["taste_web"] = taste.read_votes_from_web(vote_site)
+                log.info("one-tap votes: %s", stats["taste_web"])
     by_name = collect(cfg, db, sources, stats)
     coll = run_collectibles(db, by_name, stats)
     read_new_listings(cfg, db, extractor, by_name, stats, deadline)
@@ -520,7 +528,8 @@ def _run(cfg: Config, db: DB, sources: list[Source], extractor: Extractor, out_d
         stats["run_minutes"] = round((time.time() - t0) / 60)
         progress.note("sending email")
         subject, body = render_email(shown, os.environ.get("REPORT_URL"), stats, fresh_finds,
-                                     vote_to=os.environ.get("SMTP_USER"), taste=tinfo)
+                                     vote_to=os.environ.get("SMTP_USER"), taste=tinfo,
+                                     vote_site=vote_site)
         sent = send_email(subject, body)
         if sent:
             taste.remember(shown)

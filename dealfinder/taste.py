@@ -1,6 +1,8 @@
 """Learning what Jack likes from 👍 / 👎 taps in the daily email.
 
-How it works, with no server and no new accounts:
+How it works (one tap): with the CLOUDFLARE_WORKERS_TOKEN secret set, each 👍 / 👎 opens a small vote page
+(dealfinder/votes_web.py) that saves the vote and offers a "why?" box; the next run reads those votes.
+Without it, or if the page isn't answering, the email falls back to the older way below:
   * Each deal in the email has two links. A link opens a short email to his own address whose subject is
     "Dealvote like <ref>" or "Dealvote pass <ref>". He presses Send.
   * At the start of the next run the program reads only those emails (Gmail search "subject:Dealvote", sent
@@ -150,6 +152,32 @@ class Taste:
         stats["likes"], stats["passes"] = self.counts()
         return stats
 
+    def read_votes_from_web(self, site) -> dict:
+        """Reads one-tap votes saved by the vote page (dealfinder/votes_web.py). Never raises."""
+        stats = {"status": "ok", "found": 0, "new": 0, "reasons": 0, "ignored": 0}
+        try:
+            for v in site.votes():
+                stats["found"] += 1
+                if self.add_vote(v["id"], v["ref"], v["vote"], v["at"] or datetime.now(timezone.utc).isoformat(),
+                                 v["why"]):
+                    stats["new"] += 1
+                    stats["reasons"] += bool(v["why"])
+                elif v["why"]:      # a reason typed after the vote was already read
+                    cur = self.db.conn.execute("UPDATE taste_votes SET reason=? WHERE msg_id=? AND "
+                                               "COALESCE(reason,'') != ?", (v["why"][:500], v["id"], v["why"][:500]))
+                    if cur.rowcount:
+                        stats["reasons"] += 1
+                        self._model = None
+                    elif not self.db.conn.execute("SELECT 1 FROM taste_votes WHERE msg_id=?", (v["id"],)).fetchone():
+                        stats["ignored"] += 1
+                elif not self.db.conn.execute("SELECT 1 FROM taste_votes WHERE msg_id=?", (v["id"],)).fetchone():
+                    stats["ignored"] += 1
+        except Exception as e:      # the deal search must never fail because of this
+            stats["status"] = f"error: {type(e).__name__}"
+        self.db.commit()
+        stats["likes"], stats["passes"] = self.counts()
+        return stats
+
     # ------------------------------------------------------------ learning
     def remember(self, deals: list[dict]) -> None:
         """Saves what each emailed deal looked like, so a vote still counts after the listing is pruned."""
@@ -275,13 +303,18 @@ def reason_of(msg) -> str:
     return " ".join(keep)[:500]
 
 
-def vote_links(d: dict, to: Optional[str]) -> str:
-    """The two tap targets under a deal in the email (empty when there is no address to send to)."""
-    if not to:
-        return ""
+def vote_links(d: dict, to: Optional[str], site=None) -> str:
+    """The two tap targets under a deal in the email. With the vote page working (site.ready) one tap saves
+    the vote; otherwise each opens a short email to send. Empty when there is nowhere to vote."""
     ref = ref_for(d["key"])
-    body = quote(f"{REASON_LABEL} \n\n\n{ABOUT_LABEL} {(d.get('brand') or '')}: {(d.get('title') or '')[:80]}")
-    link = lambda kind: f"mailto:{quote(to, safe='@')}?subject={quote(f'{SUBJECT_WORD} {kind} {ref}')}&body={body}"
+    if site is not None and getattr(site, "ready", False):
+        like, passed = site.links(ref)
+        link = lambda kind: like if kind == "like" else passed
+    elif to:
+        body = quote(f"{REASON_LABEL} \n\n\n{ABOUT_LABEL} {(d.get('brand') or '')}: {(d.get('title') or '')[:80]}")
+        link = lambda kind: f"mailto:{quote(to, safe='@')}?subject={quote(f'{SUBJECT_WORD} {kind} {ref}')}&body={body}"
+    else:
+        return ""
     style = ("display:inline-block;margin:6px 8px 0 0;padding:5px 12px;border:1px solid #ccc;border-radius:14px;"
              "text-decoration:none;color:#1d1d1f;font-size:14px")
     return (f"<br><a href='{link('like')}' style='{style}'>👍 Like</a>"

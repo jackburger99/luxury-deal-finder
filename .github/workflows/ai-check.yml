@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       part:
-        description: "all, collectibles (only that step), or raw (print the pages in 'urls')"
+        description: "all, collectibles (only that step), votes (set up the one-tap vote page), or raw (print the pages in 'urls')"
         default: all
       urls:
         description: "for part=raw: public page addresses, space-separated"
@@ -26,6 +26,12 @@ jobs:
           python-version: "3.12"
           cache: pip
       - run: pip install -r requirements.txt
+      - name: Set up and check the one-tap vote page
+        if: inputs.part == 'votes'
+        env:
+          CLOUDFLARE_WORKERS_TOKEN: ${{ secrets.CLOUDFLARE_WORKERS_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: python -m dealfinder.votes_web
       - name: Test the readers
         if: inputs.part == 'all'
         env:
