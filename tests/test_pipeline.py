@@ -1,3 +1,4 @@
+import time
 """End-to-end dry run with sample listings and a stand-in for the AI (no network, no API key)."""
 import json
 import random
@@ -172,3 +173,37 @@ def test_ebay_429_stops_calls_and_remembers(tmp_path, monkeypatch):
     assert src.blocked and len(n) <= 6          # gave up quickly instead of ~700 retried calls
     src.save_usage()
     assert eb.EbaySource(load_config(), db).blocked   # a later run the same day does not start calling again
+
+
+class LimitedStub(StubExtractor):
+    """Reads one batch, then reports its free limit as used up."""
+    batch_size = 3
+
+    def __init__(self):
+        super().__init__()
+        self.exhausted = False
+
+    def extract_batch(self, items):
+        if self.calls:
+            self.exhausted = True
+            return [ExtractionResult(k, None, "daily quota used up", 0, 0) for k, _ in items]
+        time.sleep(0.05)
+        return super().extract_batch(items)
+
+
+def test_parallel_lanes_read_everything(tmp_path, monkeypatch):
+    from dealfinder.main import Lanes
+    for k in ("SMTP_USER", "SMTP_PASSWORD", "ALERT_TO"):
+        monkeypatch.delenv(k, raising=False)
+    db = DB(tmp_path / "t.db")
+    rnd = random.Random(2)
+    listings = [shoe(i, rnd.uniform(560, 760), size=rnd.choice([8, 9, 10, 11])) for i in range(30)] + [shoe(100, 275)]
+    fast, limited = StubExtractor(), LimitedStub()
+    fast.label, limited.label = "gemini", "gemma"
+    ex = Lanes([fast, limited])
+    stats = run(CFG, db, [FixtureSource(CFG, db, listings)], ex, tmp_path / "docs", send=False)
+    # anything the limited lane couldn't read went back to the queue; nothing is read twice
+    assert fast.calls + limited.calls == len(listings)
+    assert sum(ex.counts.values()) == len(listings)
+    assert stats["deals"] == 1
+    db.close()

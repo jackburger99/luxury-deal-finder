@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import argparse
 import json
+import queue
+import threading
 import logging
 import os
 import sys
@@ -111,6 +113,116 @@ def _enrich(sources: dict[str, Source], l: Listing) -> Listing:
     return l
 
 
+class Lanes:
+    """Several free readers working at the same time, each on its own quota (Gemini Flash, Gemma, backups).
+    Each lane takes the next batch from one shared queue, so the most promising listings are still read first."""
+
+    def __init__(self, lanes: list):
+        self.lanes = lanes
+        self.batch_size = max(int(getattr(l, "batch_size", 8)) for l in lanes)
+        self._own: dict[str, int] = {}
+        self._lock = threading.Lock()
+
+    @property
+    def counts(self) -> dict[str, int]:
+        out = dict(self._own)
+        for l in self.lanes:
+            for k, v in (getattr(l, "counts", None) or {}).items():
+                out[k] = out.get(k, 0) + v
+        return out
+
+    @property
+    def exhausted(self) -> bool:
+        return all(getattr(l, "exhausted", False) for l in self.lanes)
+
+    @property
+    def requests(self) -> int:
+        return sum(getattr(l, "requests", 0) or 0 for l in self.lanes)
+
+    def cost_usd(self) -> float:
+        return sum(l.cost_usd() for l in self.lanes if hasattr(l, "cost_usd"))
+
+    def credit(self, lane, n: int) -> None:
+        if getattr(lane, "counts", None) is not None:
+            return      # a backup lane keeps its own per-reader counts
+        with self._lock:
+            label = getattr(lane, "label", "gemini")
+            self._own[label] = self._own.get(label, 0) + n
+
+
+def _read_in_lanes(cfg: Config, db: DB, ex: Lanes, sources: dict, rows: list, stats: dict,
+                   deadline: Optional[float], sleep=time.sleep) -> None:
+    todo: queue.Queue = queue.Queue()
+    for r in rows:
+        todo.put(r)
+    done: queue.Queue = queue.Queue()
+    stop = threading.Event()
+
+    def worker(lane):
+        size = max(1, int(getattr(lane, "batch_size", 8)))
+        errors_back = 3          # real errors (not limits) are handed back to the queue at most 3 times
+        while not stop.is_set() and not getattr(lane, "exhausted", False):
+            part = []
+            while len(part) < size:
+                try:
+                    part.append(todo.get_nowait())
+                except queue.Empty:
+                    break
+            if not part:
+                return
+            items = [(r["key"], _enrich(sources, Listing(**json.loads(r["payload"])))) for r in part]
+            try:
+                results = lane.extract_batch(items)
+            except Exception as e:      # one lane failing must not stop the others
+                log.warning("%s lane failed: %s", getattr(lane, "label", "reader"), e)
+                for r in part:
+                    todo.put(r)
+                return
+            unread = [(r, res) for r, res in zip(part, results) if res.data is None and res.error != "model declined"]
+            resting = getattr(lane, "retry_in", lambda: 0.0)() if unread else 0.0
+            limited = bool(unread) and (getattr(lane, "exhausted", False) or resting > 0
+                                        or all("quota" in (res.error or "") or "rate" in (res.error or "")
+                                               for _, res in unread))
+            if unread and (limited or errors_back > 0):
+                if not limited:
+                    errors_back -= 1
+                for r, _ in unread:     # another lane (or this one, after a rest) reads them
+                    todo.put(r)
+                gone = {res.key for _, res in unread}
+                results = [res for res in results if res.key not in gone]
+            ex.credit(lane, sum(1 for res in results if res.data is not None))
+            if results:
+                done.put((dict(items), results))
+            if unread and len(unread) == len(part) and not getattr(lane, "exhausted", False):
+                sleep(min(max(resting, 5.0), 60.0))   # nothing read: let the limit pass before trying again
+
+    threads = [threading.Thread(target=worker, args=(l,), daemon=True) for l in ex.lanes]
+    for t in threads:
+        t.start()
+    while any(t.is_alive() for t in threads) or not done.empty():
+        if deadline is not None and time.time() > deadline and not stop.is_set():
+            stop.set()
+            stats["ai_stopped"] = "time limit reached; the rest are read on the next run"
+            log.info(stats["ai_stopped"])
+        try:
+            lookup, results = done.get(timeout=2)
+        except queue.Empty:
+            continue
+        for res in results:
+            stats["ai_reads"] += 1
+            if res.data is None:
+                stats["ai_errors"] += 1
+                if res.error == "model declined":
+                    db.mark_rejected(res.key, "AI declined to read")
+                continue
+            _store_extraction(cfg, db, res.key, lookup[res.key], res.data)
+        db.commit()
+    if ex.exhausted and "ai_stopped" not in stats:
+        stats["ai_stopped"] = "daily free AI limits reached; the rest are read on the next run"
+        log.info(stats["ai_stopped"])
+    db.commit()
+
+
 def read_new_listings(cfg: Config, db: DB, extractor: Extractor, sources: dict[str, Source], stats: dict,
                       deadline: Optional[float] = None) -> None:
     ai = cfg.settings.get("ai", {})
@@ -119,6 +231,10 @@ def read_new_listings(cfg: Config, db: DB, extractor: Extractor, sources: dict[s
     log.info("AI reading up to %d new listings", len(rows))
     progress.ai_total(len(rows))
     progress.note("AI reading listings")
+    if isinstance(extractor, Lanes):
+        log.info("reading with %d readers at once: %s", len(extractor.lanes),
+                 ", ".join(getattr(l, "label", type(l).__name__) for l in extractor.lanes))
+        return _read_in_lanes(cfg, db, extractor, sources, rows, stats, deadline)
     batch = max(1, int(getattr(extractor, "batch_size", 8)))
     chunk = batch * 10
     with ThreadPoolExecutor(max_workers=int(ai.get("enrich_concurrency", 6))) as pool:
@@ -438,16 +554,29 @@ def make_extractor(cfg: Config) -> Extractor:
     readers = []   # order of use: Gemini, OpenAI, Cloudflare, Mistral, OpenRouter, Groq; each only if its key is set
     # Without GEMINI_API_KEY Gemini is simply left out (manual test runs are started that way, so they cannot
     # spend the Gemini daily quota the scheduled run needs).
+    gemini_lanes = []
     if os.environ.get("GEMINI_API_KEY"):
-        readers.append(GeminiExtractor(
-            g.get("models", ["gemini-3.1-flash-lite", "gemini-3.5-flash-lite"]),
-            batch_size=int(g.get("batch_size", 8)),
-            char_limit=int(ai.get("description_char_limit", 2500)),
-            max_requests_per_model=int(g.get("max_requests_per_model_per_day", 450)),
-            min_interval=float(g.get("min_seconds_between_requests", 6)),
-            gemma_min_interval=float(g.get("gemma_min_seconds_between_requests", 40)),
-            gemma_char_limit=int(g.get("gemma_description_char_limit", 1500)),
-        ))
+        from .gemini import _is_gemma
+        models = g.get("models", ["gemini-3.1-flash-lite", "gemini-3.5-flash-lite"])
+        # With parallel reading, the Gemma models (their own free quota) read at the same time as the Flash
+        # models instead of waiting for them to run out.
+        groups = ([[m for m in models if not _is_gemma(m)], [m for m in models if _is_gemma(m)]]
+                  if ai.get("parallel_readers", True) else [models])
+        for group in groups:
+            if not group:
+                continue
+            gx = GeminiExtractor(
+                group,
+                batch_size=int(g.get("batch_size", 8)),
+                char_limit=int(ai.get("description_char_limit", 2500)),
+                max_requests_per_model=int(g.get("max_requests_per_model_per_day", 450)),
+                min_interval=float(g.get("min_seconds_between_requests", 6)),
+                gemma_min_interval=float(g.get("gemma_min_seconds_between_requests", 40)),
+                gemma_char_limit=int(g.get("gemma_description_char_limit", 1500)),
+            )
+            gx.label = "gemma" if all(_is_gemma(m) for m in group) else "gemini"
+            gemini_lanes.append(gx)
+        readers.extend(gemini_lanes)
     else:
         log.info("GEMINI_API_KEY not set: Gemini is not used in this run")
     from .groq import (CloudflareExtractor, FallbackExtractor, GroqExtractor, MistralExtractor, OpenAIExtractor,
@@ -479,9 +608,17 @@ def make_extractor(cfg: Config) -> Extractor:
             # Its free models think before answering; give them room and ask for little thinking.
             r.tokens_per_listing, r.tokens_base = 1200, 3000
             r.extra_body = {"reasoning": {"effort": "low"}}
+        r.label = name
         readers.append(r)
     if not readers:
         raise KeyError("GEMINI_API_KEY (or another AI key)")
+    if ai.get("parallel_readers", True) and len(readers) > 1:
+        # Each Gemini group is a lane; the backup readers form one more lane (in their usual order).
+        backups = [r for r in readers if r not in gemini_lanes]
+        lanes = list(gemini_lanes)
+        if backups:
+            lanes.append(FallbackExtractor(backups) if len(backups) > 1 else backups[0])
+        return Lanes(lanes) if len(lanes) > 1 else lanes[0]
     return FallbackExtractor(readers) if len(readers) > 1 else readers[0]
 
 

@@ -79,8 +79,13 @@ def test_fallback_sends_only_unread_listings_to_groq():
 
 
 def test_fallback_not_used_without_key(monkeypatch):
-    from dealfinder.config import load_config
+    from dealfinder import config as C
     from dealfinder.main import make_extractor
+
+    def load_config():
+        cfg = C.load_config()
+        cfg.settings.setdefault("ai", {})["parallel_readers"] = False
+        return cfg
     monkeypatch.setenv("GEMINI_API_KEY", "x")
     monkeypatch.delenv("GROQ_API_KEY", raising=False)
     monkeypatch.delenv("MISTRAL_API_KEY", raising=False)
@@ -225,3 +230,16 @@ def test_gemma_on_gemini_key_gets_json_in_prompt_and_takes_turns():
     assert g._model() != first          # the other Gemma model goes while the first waits out its gap
     ok, res = g._parse({"candidates": [{"content": {"parts": [{"text": 'Here it is:\n{"results": []}'}]}}]})
     assert ok == "ok"
+
+
+def test_parallel_readers_make_lanes(monkeypatch):
+    from dealfinder.config import load_config
+    from dealfinder.main import Lanes, make_extractor
+    for k in ("GROQ_API_KEY", "MISTRAL_API_KEY", "OPENROUTER_API_KEY", "CLOUDFLARE_API_TOKEN", "OPENAI_API_KEY"):
+        monkeypatch.delenv(k, raising=False)
+    monkeypatch.setenv("GEMINI_API_KEY", "x")
+    monkeypatch.setenv("GROQ_API_KEY", "y")
+    ex = make_extractor(load_config())
+    assert isinstance(ex, Lanes)
+    assert [getattr(l, "label", "") for l in ex.lanes][-1] == "groq"
+    assert "gemini" in [getattr(l, "label", "") for l in ex.lanes]
