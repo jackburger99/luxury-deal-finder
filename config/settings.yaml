@@ -71,7 +71,7 @@ taste:
   enabled: true
   min_votes: 20                 # total taps before the email starts ranking by your taste
   min_each: 5                   # and at least this many likes and this many dislikes
-  hide_below: -1.5              # deals that score this low (look like ones you passed on) are left out of the email
+  hide_below: null              # Dec 16: nothing is hidden; deals like ones you passed on just go lower in the list
   lookback_days: 120
 
 # Words that disqualify a listing before any AI reading (saves money).
@@ -197,7 +197,7 @@ ai:
   anthropic:
     model: claude-haiku-5-5
     max_concurrency: 6
-  max_run_minutes: 300            # stop reading after this long so the report and email still go out (GitHub's job limit is 6 hours)
+  max_run_minutes: 315            # stop reading after this long so the report and email still go out (GitHub's job limit is 6 hours)
   max_listings_per_run: 12000      # unread listings wait for the next run
   description_char_limit: 2500
   enrich_concurrency: 6

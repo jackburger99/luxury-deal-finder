@@ -65,7 +65,7 @@ def test_full_run(tmp_path, monkeypatch):
     # 30 comparable listings (all sizes, some sold) around $650
     comps = [shoe(i, rnd.uniform(560, 760), size=rnd.choice([8, 9, 10, 11]), sold=i % 3 == 0) for i in range(30)]
     deal = shoe(100, 275)                         # ~58% below -> deal
-    close = shoe(101, 360)                        # ~45% below -> close call
+    close = shoe(101, 360, title="Edward Green Chelsea oxford in black calf, UK 9E")   # ~45% below -> close call
     wrong_size = shoe(102, 200, size=8)           # cheap but not his size
     brown = shoe(103, 200, color="brown")         # wrong color
     worn = shoe(104, 200, cond="fair")            # below minimum condition
@@ -95,6 +95,11 @@ def test_full_run(tmp_path, monkeypatch):
     assert ex2.calls == 0
     data = json.loads((out / "deals.json").read_text())
     assert {"fixture:100", "fixture:101"} <= {d["key"] for d in data["deals"]}
+    # the same listing twice (same brand and title) shows once, at its lower price
+    twin = shoe(105, 240, title=deal.title)
+    run(CFG, db, [FixtureSource(CFG, db, listings + [twin])], StubExtractor(), out, send=False)
+    keys = {d["key"] for d in json.loads((out / "deals.json").read_text())["deals"]}
+    assert "fixture:105" in keys and "fixture:100" not in keys
     db.close()
 
 

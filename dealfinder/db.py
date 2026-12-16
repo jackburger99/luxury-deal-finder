@@ -148,7 +148,8 @@ class DB:
         since = (datetime.now(timezone.utc) - timedelta(days=window_days)).isoformat()
         grades = list(condition_grades)
         q = (
-            "SELECT key, price_usd, sold, brand, model_line FROM listings WHERE status='extracted'"
+            "SELECT key, price_usd, sold, brand, model_line, title, color, first_seen, last_seen"
+            " FROM listings WHERE status='extracted'"
             f" AND category=? AND condition_grade IN ({','.join('?' * len(grades))}) AND last_seen>=?"
         )
         args: list[Any] = [category, *grades, since]

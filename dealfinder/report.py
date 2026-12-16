@@ -220,7 +220,8 @@ def render_email(deals: list[dict], report_url: str | None, stats: dict | None =
     if vote_to and deals:
         t = taste or {}
         if t.get("ready"):
-            note = (f"Sorted by your taste, from {t.get('likes', 0)} likes and {t.get('passes', 0)} passes."
+            note = (f"Sorted by your taste, from {t.get('likes', 0)} likes and {t.get('passes', 0)} passes: "
+                    f"likely favourites first, ones like your passes lower down."
                     + (f" {t['hidden']} deal{'s' if t['hidden'] != 1 else ''} that look like ones you passed on "
                        f"{'were' if t['hidden'] != 1 else 'was'} left out." if t.get("hidden") else ""))
         else:

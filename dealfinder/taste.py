@@ -87,7 +87,7 @@ def features(d: dict) -> list[str]:
 class Taste:
     def __init__(self, db, settings: Optional[dict] = None):
         self.db = db
-        self.conf = {"enabled": True, "min_votes": 20, "min_each": 5, "hide_below": -1.5, "lookback_days": 120,
+        self.conf = {"enabled": True, "min_votes": 20, "min_each": 5, "hide_below": None, "lookback_days": 120,
                      **(settings or {})}
         db.conn.executescript(SCHEMA)
         cols = {r[1] for r in db.conn.execute("PRAGMA table_info(taste_votes)")}
@@ -211,7 +211,9 @@ class Taste:
         return round(total / math.sqrt(n), 2) if n else 0.0
 
     def apply(self, deals: list[dict]) -> tuple[list[dict], dict]:
-        """Drops deals he passed on, and once the model is ready, ranks by taste and hides poor matches."""
+        """Drops the exact deals he passed on. Once the model is ready, deals that look like ones he liked go
+        first and ones that look like his passes go last; none are hidden unless hide_below is set (Dec 16:
+        Jack wants to keep seeing items he might not like, just lower on the list)."""
         m = self.model()
         votes = m["votes"]
         info = {"likes": m["n_like"], "passes": m["n_pass"], "ready": m["ready"], "hidden": 0, "passed_before": 0}
@@ -222,7 +224,8 @@ class Taste:
                 continue
             s = self.score(d)
             d["taste"] = s
-            if s is not None and s <= float(self.conf["hide_below"]):
+            hide = self.conf.get("hide_below")
+            if s is not None and hide is not None and s <= float(hide):
                 info["hidden"] += 1
                 continue
             keep.append(d)

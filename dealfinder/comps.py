@@ -8,9 +8,18 @@ The program tries the tightest group first and widens only when there is too lit
 "Item type" keeps like with like: a wash bag is never priced against briefcases,
 a loafer never against boots.
 Sold prices are preferred when there are enough of them; otherwise asking prices.
-For new items with a stated original retail price and no comparables yet, retail is the fallback."""
+For new items with a stated original retail price and no comparables yet, retail is the fallback.
+
+Accuracy rules added Dec 16 (Jack asked how accurate the "X% below" is; it ran high):
+- Old and licensed lines (vintage, 80s/90s, "Christian Dior Monsieur", "Yves Saint Laurent"/"YSL") are
+  priced only against the same kind of listing, never against current-season items, and the other way round.
+- Same colour first, when there are enough of those.
+- Asking prices run above what sells, so with asking prices the typical price is the lower third of them, not
+  the middle. Listings that left the search within a few weeks (most of them sold) count as sold prices.
+- When the comparable prices are spread too widely to mean anything, that group is not used."""
 from __future__ import annotations
 
+import re
 import statistics
 from dataclasses import dataclass, field
 from typing import Optional
@@ -39,6 +48,40 @@ def trimmed_median(prices: list[float], trim_pct: float) -> float:
     return float(statistics.median(xs))
 
 
+OLD_LINE = re.compile(r"\b(vintage|vtg|vntg|retro|[6-9]0s|19[5-9]\d|monsieur|yves saint laurent|ysl)\b", re.I)
+
+
+def is_old_line(title: str) -> bool:
+    """Vintage and licensed lines sell for far less than the brand's current items."""
+    return bool(OLD_LINE.search(title or ""))
+
+
+def percentile(xs: list[float], pct: float) -> float:
+    xs = sorted(xs)
+    if len(xs) == 1:
+        return float(xs[0])
+    pos = (len(xs) - 1) * pct / 100
+    lo = int(pos)
+    hi = min(lo + 1, len(xs) - 1)
+    return float(xs[lo] + (xs[hi] - xs[lo]) * (pos - lo))
+
+
+def trimmed(prices: list[float], trim_pct: float) -> list[float]:
+    xs = sorted(prices)
+    k = int(len(xs) * trim_pct / 100)
+    if k and len(xs) - 2 * k >= 3:
+        xs = xs[k:len(xs) - k]
+    return xs
+
+
+def _days(a: str, b: str) -> float:
+    from datetime import datetime
+    try:
+        return (datetime.fromisoformat(b) - datetime.fromisoformat(a)).total_seconds() / 86400
+    except (TypeError, ValueError):
+        return 1e9
+
+
 def grades_for(condition: str) -> tuple[str, ...]:
     return NEW_GRADES if condition in NEW_GRADES else (condition,)
 
@@ -63,18 +106,52 @@ def value_listing(db: DB, row, rules: dict, retail_hint: Optional[float] = None)
     if tier is not None:
         groups.append((f"tier-{tier} brands, {what or 'same category'}", dict(tier=tier)))
 
+    old = is_old_line(row["title"] if "title" in row.keys() else "")
+    color = row["color"] if "color" in row.keys() else None
+    asking_pct = float(rules.get("asking_price_percentile", 35))
+    max_spread = float(rules.get("max_comp_spread", 1.5))
+    gone_days = float(rules.get("gone_quickly_days", 21))
+    newest = max((c for c in [row["last_seen"]] if c), default=None) if "last_seen" in row.keys() else None
+    if old:
+        label_extra = "vintage or older line"
+    else:
+        label_extra = ""
+
+    tries = []
     for label, kw in groups:
+        if color:
+            tries.append((f"{label}, {color}", kw, True))
+        tries.append((label, kw, False))
+
+    for label, kw, same_color in tries:
         comps = db.comps(cat, grades, window, exclude_key=row["key"], item_type=itype, **kw)
+        comps = [c for c in comps if is_old_line(c["title"] if "title" in c.keys() else "") == old]
+        if same_color:
+            comps = [c for c in comps if (c["color"] if "color" in c.keys() else None) == color]
         sold = [c["price_usd"] for c in comps if c["sold"]]
+        # A listing that left the search within a few weeks of first showing up most likely sold.
+        if newest:
+            sold += [c["price_usd"] for c in comps if not c["sold"] and "first_seen" in c.keys()
+                     and _days(c["last_seen"], newest) >= 2 and _days(c["first_seen"], c["last_seen"]) <= gone_days]
         if len(sold) >= min_n:
             prices, kind = sold, "sold prices"
+            baseline = trimmed_median(prices, trim)
         elif len(comps) >= min_n:
             prices, kind = [c["price_usd"] for c in comps], "asking prices"
+            baseline = percentile(trimmed(prices, trim), asking_pct)
         else:
             continue
-        v.baseline = round(trimmed_median(prices, trim), 2)
+        core = trimmed(prices, trim)
+        mid = statistics.median(core)
+        spread = (percentile(core, 75) - percentile(core, 25)) / mid if mid else 1e9
+        if spread > max_spread:
+            v.notes.append(f"prices for {label} vary too much to judge")
+            continue
+        v.baseline = round(baseline, 2)
         v.n_comps = len(prices)
-        v.basis = f"median of {len(prices)} {kind}: {label}, {cond_label}"
+        what_kind = "lower third of" if kind == "asking prices" else "median of"
+        v.basis = (f"{what_kind} {len(prices)} {kind}: {label}"
+                   + (f", {label_extra}" if label_extra else "") + f", {cond_label}")
         v.discount_pct = round(100 * (1 - price / v.baseline), 1) if v.baseline > 0 else None
         break
 
@@ -87,7 +164,7 @@ def value_listing(db: DB, row, rules: dict, retail_hint: Optional[float] = None)
         else:
             v.notes.append("stated original price looks inflated; ignored")
 
-    if v.baseline is None:
+    if v.baseline is None and not v.notes:
         v.notes.append("not enough comparable listings yet")
     return v
 

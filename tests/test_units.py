@@ -205,3 +205,38 @@ def test_ebay_one_category_id_per_request(tmp_path, monkeypatch):
     assert ids and all(i and "," not in i for i in ids)
     assert sorted(set(ids)) == sorted(str(CFG.category("bag")["ebay_category_ids"]).split(","))
     assert len(sent) == 2 * len(set(ids))   # newest and ending-soonest passes for each ID
+
+
+def test_accuracy_rules_dec16(tmp_path):
+    """Vintage lines are priced only against vintage, asking prices use the lower third, wide spreads are skipped."""
+    from dealfinder.comps import is_old_line, value_listing
+    from dealfinder.db import DB
+    import json as _j
+    db = DB(tmp_path / "a.db")
+    now = "2026-12-16T10:00:00+00:00"
+
+    def add(i, title, price, color="white", first=now, last=now):
+        db.conn.execute(
+            "INSERT INTO listings (key, source, url, title, price_usd, first_seen, last_seen, payload, status, category,"
+            " brand, tier, condition_grade, color, item_type) VALUES (?,?,?,?,?,?,?,?, 'extracted', 'dress_shirt',"
+            " 'Dior', 1, 'good', ?, 'dress_shirt')",
+            (f"x:{i}", "x", "u", title, price, first, last, _j.dumps({}), color))
+    for i in range(10):
+        add(i, "Dior Homme white shirt", 300 + i * 10)          # current line, $300-390
+    for i in range(10, 20):
+        add(i, "Vintage Christian Dior Monsieur shirt", 30 + i)   # old licensed line, $40-49
+    add(99, "Vintage Christian Dior Monsieur white shirt", 40)
+    db.commit()
+    assert is_old_line("VTG Christian Dior Monsieur") and not is_old_line("Dior Homme poplin shirt")
+    row = db.conn.execute("SELECT * FROM listings WHERE key='x:99'").fetchone()
+    v = value_listing(db, row, {"min_comps": 8})
+    assert v.baseline < 50 and v.discount_pct < 20      # not "87% below" any more
+    assert "lower third of" in v.basis and "vintage" in v.basis
+    # a group whose prices are all over the place is not used
+    for i in range(30, 40):
+        add(i, "Dior Homme white shirt", 20 if i % 2 else 900, color="blue")
+    add(98, "Dior Homme blue shirt", 100, color="blue")
+    db.commit()
+    row = db.conn.execute("SELECT * FROM listings WHERE key='x:98'").fetchone()
+    v = value_listing(db, row, {"min_comps": 8})
+    assert "blue" not in v.basis       # the same-colour group was too spread out; fell back to all colours

@@ -60,7 +60,7 @@ def test_votes_read_learn_and_rank(tmp_path, monkeypatch):
     shown, info = t.apply(new)
     assert info["ready"] and info["passed_before"] == 1
     assert shown[0]["key"] == "ebay:51"          # looks like a liked deal: first
-    assert all(d["key"] != "ebay:50" for d in shown) and info["hidden"] == 1
+    assert shown[-1]["key"] == "ebay:50" and info["hidden"] == 0   # looks like a pass: kept, but last
 
 
 def test_not_ready_keeps_order_and_email_has_buttons(tmp_path):

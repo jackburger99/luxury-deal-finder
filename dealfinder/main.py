@@ -365,6 +365,17 @@ def _store_extraction(cfg: Config, db: DB, key: str, l: Listing, ex: dict) -> No
 
 
 # ---------------------------------------------------------------- deals
+def _one_each(ds: list[dict]) -> list[dict]:
+    """The same item listed more than once (same brand and title) shows once, at its lowest price."""
+    best: dict[tuple, dict] = {}
+    for d in ds:
+        k = ((d.get("brand") or "").lower(), normalize(d.get("title") or ""))
+        if k not in best or d["price"] < best[k]["price"]:
+            best[k] = d
+    keep = {id(d) for d in best.values()}
+    return [d for d in ds if id(d) in keep]
+
+
 def find_deals(cfg: Config, db: DB, run_started: str) -> tuple[list[dict], list[dict]]:
     rules = cfg.settings["deal_rules"]
     threshold = float(rules["min_discount_pct"])
@@ -426,10 +437,14 @@ def find_deals(cfg: Config, db: DB, run_started: str) -> tuple[list[dict], list[
             "image": payload.get("image_url"), "is_auction": payload.get("is_auction"),
             "end_time": payload.get("end_time"), "alerted_at": row["alerted_at"],
         }
+        if (pct >= float(rules.get("check_genuine_above_pct", 75))
+                and row["condition_grade"] in ("new_with_tags", "new_without_tags")):
+            d["red_flags"] = list(d["red_flags"]) + ["very cheap for a new one: check it's genuine before buying"]
         if deal:
             deals.append(d)
         elif pct >= watch:
             close.append(d)
+    deals, close = _one_each(deals), _one_each(close)
     deals.sort(key=lambda d: -d["discount_pct"])
     close.sort(key=lambda d: -d["discount_pct"])
     return deals, close
