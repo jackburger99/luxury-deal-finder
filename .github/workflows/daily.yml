@@ -2,15 +2,20 @@ name: Deal search
 run-name: ${{ github.event_name == 'schedule' && 'Daily deal search (scheduled start)' || inputs.backup && 'Daily deal search (backup start)' || 'Deal search (manual)' }}
 
 on:
-  # GitHub cron is UTC only. 4:23 am Eastern is 08:23 UTC in summer (EDT) and 09:23 UTC in winter (EST), so both
-  # are scheduled and the "gate" job lets only the one that falls at 4 am New York time go on.
+  # GitHub fires schedules at erratic times (Dec 15: 1:47 am New York for a 4:23 am entry; Dec 16: 10:48 pm
+  # and 11:23 pm the evening before). So there are several entries, and the gate goes by the New York clock
+  # when it actually runs: only a start between 3:02 am (just after Gemini's daily quota resets) and noon goes
+  # on, and only if nothing has searched yet that day. The Claude routine at 4:27 am is the backup start.
   schedule:
     - cron: "23 8 * * *"
     - cron: "23 9 * * *"
+    - cron: "23 10 * * *"
+    - cron: "23 11 * * *"
+    - cron: "23 13 * * *"
   workflow_dispatch:           # "Run workflow" button for manual runs
     inputs:
       use_gemini:
-        description: "Spend Gemini's free daily quota on this run? Leave off for test runs, so the 4:23 am run has it."
+        description: "Spend Gemini's free daily quota on this run? Leave off for test runs, so the daily run has it."
         type: boolean
         default: false
       backup:
@@ -29,13 +34,12 @@ concurrency:
 jobs:
   gate:
     runs-on: ubuntu-latest
-    timeout-minutes: 240
+    timeout-minutes: 10
     outputs:
       go: ${{ steps.g.outputs.go }}
     steps:
-      # Decide by WHICH schedule entry fired, not by the clock when the job starts, because GitHub often
-      # starts scheduled runs late (sometimes hours). Each entry's planned UTC time is converted to New York
-      # time for today's date; only the entry that lands in the 4 am hour goes on, so it is still once a day.
+      # A scheduled start goes on only between 3:02 am and noon New York time, and only if nothing has
+      # searched yet that New York day, so the day still gets exactly one search.
       - id: g
         env:
           EVENT: ${{ github.event_name }}
@@ -46,14 +50,11 @@ jobs:
           RUN_ID: ${{ github.run_id }}
         run: |
           go=false
+          now_hm=$(TZ=America/New_York date +%H%M)
           if [ "$EVENT" = "schedule" ]; then
-            min_utc=$(echo "$CRON" | awk '{print $1}')
-            hour_utc=$(echo "$CRON" | awk '{print $2}')
-            planned="$(date -u +%F) $(printf '%02d:%02d' "$hour_utc" "$min_utc") UTC"
-            ny_hour=$(TZ=America/New_York date -d "$planned" +%H)
-            echo "Entry '$CRON' was planned for $planned, which is ${ny_hour}:xx in New York."
-            [ "$ny_hour" = "04" ] && go=true
-            [ "$go" = true ] || echo "Not the 4 am New York entry today; the other schedule entry covers it."
+            echo "Entry '$CRON' started at $(TZ=America/New_York date '+%F %H:%M') New York time."
+            if [ "$now_hm" -ge 302 ] && [ "$now_hm" -lt 1200 ]; then go=true
+            else echo "Outside 3:02 am to noon New York time, so this start is skipped (Gemini's quota resets at 3 am)."; fi
           else
             go=true
           fi
@@ -73,17 +74,6 @@ jobs:
             done
           fi
           echo "go=$go" >> "$GITHUB_OUTPUT"
-          # Gemini's free daily quota resets at midnight Pacific (3 am New York). GitHub sometimes fires the
-          # schedule hours early (Dec 15: 1:47 am), when yesterday's quota is already spent, so a daily start
-          # waits until just after the reset before searching.
-          if [ "$go" = true ] && { [ "$EVENT" = "schedule" ] || [ "$BACKUP" = "true" ]; }; then
-            reset=$(TZ=America/New_York date -d "$(TZ=America/New_York date +%F) 03:02" +%s)
-            wait=$(( reset - $(date +%s) ))
-            if [ "$wait" -gt 0 ]; then
-              echo "Waiting $((wait / 60)) minutes for Gemini's daily quota to reset (3 am New York)."
-              sleep "$wait"
-            fi
-          fi
 
   run:
     needs: gate
