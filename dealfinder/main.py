@@ -380,6 +380,8 @@ def find_deals(cfg: Config, db: DB, run_started: str) -> tuple[list[dict], list[
     rules = cfg.settings["deal_rules"]
     threshold = float(rules["min_discount_pct"])
     watch = float(rules["watchlist_discount_pct"])
+    retail_threshold = float(rules.get("min_retail_discount_pct", threshold))
+    retail_watch = float(rules.get("watchlist_retail_pct", watch))
     min_rank = condition_rank(rules.get("min_condition", "good"))
     size_ok = {"match", "close", "n/a"} | ({"unknown"} if rules.get("include_unknown_size") else set())
 
@@ -417,7 +419,7 @@ def find_deals(cfg: Config, db: DB, run_started: str) -> tuple[list[dict], list[
             v.basis = "shop markdown"
         else:
             v = value_listing(db, row, rules, retail_hint=retail)
-        deal, basis = is_deal(v, threshold)
+        deal, basis = is_deal(v, threshold, retail_threshold)
         pct = best_discount(v)
         if pct is None:
             continue
@@ -437,12 +439,12 @@ def find_deals(cfg: Config, db: DB, run_started: str) -> tuple[list[dict], list[
             "image": payload.get("image_url"), "is_auction": payload.get("is_auction"),
             "end_time": payload.get("end_time"), "alerted_at": row["alerted_at"],
         }
-        if (pct >= float(rules.get("check_genuine_above_pct", 75))
+        if (v.discount_pct is not None and v.discount_pct >= float(rules.get("check_genuine_above_pct", 75))
                 and row["condition_grade"] in ("new_with_tags", "new_without_tags")):
             d["red_flags"] = list(d["red_flags"]) + ["very cheap for a new one: check it's genuine before buying"]
         if deal:
             deals.append(d)
-        elif pct >= watch:
+        elif pct >= (watch if v.discount_pct is not None else retail_watch):
             close.append(d)
     deals, close = _one_each(deals), _one_each(close)
     deals.sort(key=lambda d: -d["discount_pct"])
@@ -491,6 +493,8 @@ def _run(cfg: Config, db: DB, sources: list[Source], extractor: Extractor, out_d
     progress.deals(len(deals), len(close))
 
     stats["deals"] = len(deals)
+    stats["min_pct"] = float(cfg.settings["deal_rules"]["min_discount_pct"])
+    stats["watch_pct"] = float(cfg.settings["deal_rules"]["watchlist_discount_pct"])
     stats["close_calls"] = len(close)
     stats["history_days"] = db.history_days()
     stats["ai_cost_usd"] = extractor.cost_usd() if hasattr(extractor, "cost_usd") else 0.0

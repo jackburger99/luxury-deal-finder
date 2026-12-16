@@ -35,6 +35,7 @@ class Valuation:
     basis: str = ""                 # e.g. "sold prices, Edward Green Chelsea, excellent"
     n_comps: int = 0
     discount_pct: Optional[float] = None
+    asking_median: Optional[float] = None   # median asking price, when the baseline is estimated from asking prices
     retail: Optional[float] = None
     retail_discount_pct: Optional[float] = None
     notes: list[str] = field(default_factory=list)
@@ -86,6 +87,21 @@ def grades_for(condition: str) -> tuple[str, ...]:
     return NEW_GRADES if condition in NEW_GRADES else (condition,)
 
 
+def sold_factor(rules: dict, category: str, condition: str, old: bool) -> Optional[float]:
+    """What eBay sold prices run at, as a share of the median asking price for the same kind of item.
+
+    Measured by hand on Dec 16, 2026 from eBay sold listings (see config/settings.yaml)."""
+    f = rules.get("asking_to_sold")
+    if not f:
+        return None
+    if old:
+        return float(f.get("old_line", 0.15))
+    if condition in NEW_GRADES:
+        return float(f.get("new", 0.6))
+    used = f.get("used") or {}
+    return float(used.get(category, used.get("default", 0.3)))
+
+
 def value_listing(db: DB, row, rules: dict, retail_hint: Optional[float] = None) -> Valuation:
     v = Valuation()
     price = float(row["price_usd"])
@@ -124,6 +140,7 @@ def value_listing(db: DB, row, rules: dict, retail_hint: Optional[float] = None)
         tries.append((label, kw, False))
 
     for label, kw, same_color in tries:
+        factor = None
         comps = db.comps(cat, grades, window, exclude_key=row["key"], item_type=itype, **kw)
         comps = [c for c in comps if is_old_line(c["title"] if "title" in c.keys() else "") == old]
         if same_color:
@@ -138,7 +155,12 @@ def value_listing(db: DB, row, rules: dict, retail_hint: Optional[float] = None)
             baseline = trimmed_median(prices, trim)
         elif len(comps) >= min_n:
             prices, kind = [c["price_usd"] for c in comps], "asking prices"
-            baseline = percentile(trimmed(prices, trim), asking_pct)
+            factor = sold_factor(rules, cat, cond, old)
+            if factor:
+                # Asking prices run far above what things sell for, so scale them down to an estimated sold price.
+                baseline = trimmed_median(prices, trim) * factor
+            else:
+                baseline = percentile(trimmed(prices, trim), asking_pct)
         else:
             continue
         core = trimmed(prices, trim)
@@ -148,16 +170,23 @@ def value_listing(db: DB, row, rules: dict, retail_hint: Optional[float] = None)
             v.notes.append(f"prices for {label} vary too much to judge")
             continue
         v.baseline = round(baseline, 2)
+        v.asking_median = round(mid, 2) if kind == "asking prices" else None
         v.n_comps = len(prices)
-        what_kind = "lower third of" if kind == "asking prices" else "median of"
-        v.basis = (f"{what_kind} {len(prices)} {kind}: {label}"
+        if kind == "asking prices" and factor:
+            what_kind = f"estimated sold price ({round(100 * factor)}% of the median of"
+            kind_txt = f"{kind})"
+        else:
+            what_kind = "lower third of" if kind == "asking prices" else "median of"
+            kind_txt = kind
+        v.basis = (f"{what_kind} {len(prices)} {kind_txt}: {label}"
                    + (f", {label_extra}" if label_extra else "") + f", {cond_label}")
         v.discount_pct = round(100 * (1 - price / v.baseline), 1) if v.baseline > 0 else None
         break
 
     if cond in NEW_GRADES and retail_hint and retail_hint > price:
         # Ignore inflated "compare at" prices: if comps exist, retail must be within 1.5x of them.
-        plausible = v.baseline is None or retail_hint <= 1.5 * v.baseline
+        ref = v.asking_median or v.baseline
+        plausible = ref is None or retail_hint <= 1.5 * ref
         if plausible:
             v.retail = round(retail_hint, 2)
             v.retail_discount_pct = round(100 * (1 - price / retail_hint), 1)
@@ -169,10 +198,11 @@ def value_listing(db: DB, row, rules: dict, retail_hint: Optional[float] = None)
     return v
 
 
-def is_deal(v: Valuation, threshold: float) -> tuple[bool, str]:
+def is_deal(v: Valuation, threshold: float, retail_threshold: Optional[float] = None) -> tuple[bool, str]:
+    rt = threshold if retail_threshold is None else retail_threshold
     if v.discount_pct is not None and v.discount_pct >= threshold:
         return True, "comps"
-    if v.baseline is None and v.retail_discount_pct is not None and v.retail_discount_pct >= threshold:
+    if v.baseline is None and v.retail_discount_pct is not None and v.retail_discount_pct >= rt:
         return True, "retail"
     return False, ""
 

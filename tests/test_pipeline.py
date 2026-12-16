@@ -65,7 +65,7 @@ def test_full_run(tmp_path, monkeypatch):
     # 30 comparable listings (all sizes, some sold) around $650
     comps = [shoe(i, rnd.uniform(560, 760), size=rnd.choice([8, 9, 10, 11]), sold=i % 3 == 0) for i in range(30)]
     deal = shoe(100, 275)                         # ~58% below -> deal
-    close = shoe(101, 360, title="Edward Green Chelsea oxford in black calf, UK 9E")   # ~45% below -> close call
+    close = shoe(101, 450, title="Edward Green Chelsea oxford in black calf, UK 9E")   # ~31% below -> close call
     wrong_size = shoe(102, 200, size=8)           # cheap but not his size
     brown = shoe(103, 200, color="brown")         # wrong color
     worn = shoe(104, 200, cond="fair")            # below minimum condition
@@ -82,7 +82,7 @@ def test_full_run(tmp_path, monkeypatch):
     assert deal_keys == ["fixture:100"], deal_keys
     assert "fixture:101" in close_keys
     d = data["deals"][0]
-    assert d["deal_basis"] == "comps" and d["discount_pct"] >= 50
+    assert d["deal_basis"] == "comps" and d["discount_pct"] >= 35
     assert "Edward Green Chelsea" in d["basis"]
     html = (out / "index.html").read_text()
     assert "Edward Green" in html and "Learning period" in html
@@ -202,7 +202,8 @@ def test_parallel_lanes_read_everything(tmp_path, monkeypatch):
         monkeypatch.delenv(k, raising=False)
     db = DB(tmp_path / "t.db")
     rnd = random.Random(2)
-    listings = [shoe(i, rnd.uniform(560, 760), size=rnd.choice([8, 9, 10, 11])) for i in range(30)] + [shoe(100, 275)]
+    listings = [shoe(i, rnd.uniform(560, 760), size=rnd.choice([8, 9, 10, 11]), sold=i % 3 == 0)
+                for i in range(30)] + [shoe(100, 275)]
     fast, limited = StubExtractor(), LimitedStub()
     fast.label, limited.label = "gemini", "gemma"
     ex = Lanes([fast, limited])

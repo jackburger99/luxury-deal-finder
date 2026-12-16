@@ -240,3 +240,35 @@ def test_accuracy_rules_dec16(tmp_path):
     row = db.conn.execute("SELECT * FROM listings WHERE key='x:98'").fetchone()
     v = value_listing(db, row, {"min_comps": 8})
     assert "blue" not in v.basis       # the same-colour group was too spread out; fell back to all colours
+
+
+def test_asking_prices_scaled_to_sold_prices(tmp_path):
+    """Dec 16 sold-price check: asking prices are scaled down to what things actually sell for."""
+    from dealfinder.comps import is_deal, sold_factor, value_listing, Valuation
+    from dealfinder.db import DB
+    import json as _j
+    rules = CFG.settings["deal_rules"]
+    assert sold_factor(rules, "trousers", "excellent", False) == 0.15
+    assert sold_factor(rules, "dress_shoes", "good", False) == 0.35
+    assert sold_factor(rules, "belt", "new_with_tags", False) == 0.6
+    assert sold_factor(rules, "dress_shirt", "new_with_tags", True) == 0.15
+    db = DB(tmp_path / "s.db")
+    now = "2026-12-16T10:00:00+00:00"
+    for i in range(12):   # Zegna trousers asking $350-460
+        db.conn.execute(
+            "INSERT INTO listings (key, source, url, title, price_usd, first_seen, last_seen, payload, status, category,"
+            " brand, tier, condition_grade, color, item_type) VALUES (?,?,?,?,?,?,?,?, 'extracted', 'trousers',"
+            " 'Zegna', 1, 'excellent', 'black', 'trousers')",
+            (f"z:{i}", "x", "u", "Zegna wool trousers", 350 + i * 10, now, now, _j.dumps({})))
+    db.conn.execute(
+        "INSERT INTO listings (key, source, url, title, price_usd, first_seen, last_seen, payload, status, category,"
+        " brand, tier, condition_grade, color, item_type) VALUES ('z:99','x','u','Zegna trousers',125,?,?,'{}',"
+        " 'extracted','trousers','Zegna',1,'excellent','black','trousers')", (now, now))
+    db.commit()
+    v = value_listing(db, db.conn.execute("SELECT * FROM listings WHERE key='z:99'").fetchone(), rules)
+    assert 50 < v.baseline < 75             # about $61, not ~$400
+    assert v.discount_pct < 0               # $125 is above what these sell for: not a deal
+    assert "estimated sold price" in v.basis
+    # shop markdowns keep their own, higher bar
+    r = Valuation(retail=1000, retail_discount_pct=40)
+    assert is_deal(r, 35, 50) == (False, "") and is_deal(r, 35)[0]

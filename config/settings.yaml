@@ -1,9 +1,26 @@
 # Main settings for the deal finder. Edit freely.
 
 deal_rules:
-  min_discount_pct: 50          # a deal must be at least this % below comparable items of the same condition
+  min_discount_pct: 35          # a deal must be at least this % below what similar items in the same condition sell for
+  min_retail_discount_pct: 50   # shop markdowns: at least this % off the shop's own original price
   retailer_sources: [store_feeds]   # shops: only their own markdowns count, never full price vs. other items
-  watchlist_discount_pct: 40    # 40–50% below goes in a "close calls" section of the report (not emailed)
+  watchlist_discount_pct: 25    # 25–35% below goes in a "close calls" section of the report (not emailed)
+  watchlist_retail_pct: 40      # shop markdowns of 40–50% go in close calls
+  check_genuine_above_pct: 50   # new items this far below the usual sold price get a "check it's genuine" flag
+  # Sold prices as a share of the median ASKING price, used when there aren't enough sold prices.
+  # Measured Dec 16, 2026 on eBay sold listings: e.g. Zegna trousers ~$55 sold vs ~$394 asking,
+  # Isaia shirts ~$70 vs ~$305, Alden 660 ~$175 vs ~$527, Hermes loafers ~$350 vs ~$947,
+  # new Gucci GG belts ~$225 vs ~$362, vintage Christian Dior Monsieur shirts ~$37 vs ~$275.
+  asking_to_sold:
+    new: 0.6
+    old_line: 0.15              # vintage and older licensed lines (Christian Dior Monsieur, YSL)
+    used:
+      dress_shirt: 0.23
+      trousers: 0.15
+      suit: 0.2
+      dress_shoes: 0.35
+      belt: 0.3
+      default: 0.3
   min_comps: 8                  # minimum comparable listings needed to trust a baseline
   comp_window_days: 90          # how far back comparable prices count
   min_condition: good           # lowest acceptable: new_with_tags, new_without_tags, excellent, very_good, good

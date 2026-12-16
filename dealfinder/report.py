@@ -58,7 +58,7 @@ def _label(c: dict) -> str:
 def card(d: dict) -> str:
     img = f'<img src="{e(d["image"])}" alt="" loading="lazy">' if d.get("image") else ""
     was = d.get("baseline") if d.get("deal_basis") == "comps" else d.get("retail")
-    label = "typical" if d.get("deal_basis") == "comps" else "retail"
+    label = "estimated sold price" if d.get("deal_basis") == "comps" else "retail"
     return f"""<div class="card">{img}<div class="body">
 <div class="brand">{e(d['brand'])} · {e(d['category_label'])}</div>
 <div class="title">{e(d['title'][:140])}</div>
@@ -119,6 +119,7 @@ def find_block(f: dict, page: bool = False) -> str:
 def render_html(deals: list[dict], close_calls: list[dict], stats: dict, title: str,
                 finds: list[dict] | None = None) -> str:
     now = datetime.now().strftime("%A, %B %-d, %Y")
+    lo, hi = stats.get("watch_pct", 25), stats.get("min_pct", 35)
     banner = ""
     if stats.get("history_days", 0) < 21:
         banner = ("<div class='banner'><b>Learning period.</b> The program is still building price history "
@@ -134,7 +135,7 @@ def render_html(deals: list[dict], close_calls: list[dict], stats: dict, title: 
     ]
     stats_html = "".join(f"<div class='stat'><b>{v}</b><span>{k}</span></div>" for k, v in stat_items)
     deals_html = (f"<div class='grid'>{''.join(card(d) for d in deals)}</div>" if deals
-                  else "<div class='empty'>No listings are 50%+ below comparable items today. That's normal; real deals at this level are rare.</div>")
+                  else f"<div class='empty'>No listings are {hi:.0f}%+ below what similar items sell for today. That's normal; real deals at this level are rare.</div>")
     rows = "".join(
         f"<tr><td><a href='{e(c['url'])}' target='_blank' rel='noopener'>{e(_label(c))}</a>"
         f"<div class='meta'>{e(c.get('condition_label',''))} · {e(c.get('size_note') or '')} · {e(c.get('site') or '')}</div></td>"
@@ -142,7 +143,7 @@ def render_html(deals: list[dict], close_calls: list[dict], stats: dict, title: 
         f"<td class='num'>{c['discount_pct']:.0f}%</td></tr>"
         for c in close_calls
     )
-    close_html = (f"<table><tr><th>Item</th><th>Price</th><th>Typical</th><th>Below</th></tr>{rows}</table>"
+    close_html = (f"<table><tr><th>Item</th><th>Price</th><th>Sells for</th><th>Below</th></tr>{rows}</table>"
                   if close_calls else "<div class='empty'>None today.</div>")
     finds_html = ("".join(f"<div class='card' style='padding:12px 14px;margin-bottom:12px'>{find_block(f, True)}</div>"
                           for f in finds) if finds else "<div class='empty'>No likely collectible bargains today.</div>")
@@ -153,10 +154,10 @@ def render_html(deals: list[dict], close_calls: list[dict], stats: dict, title: 
     )
     return f"""<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>{e(title)}</title><style>{CSS}</style></head>
-<body><main><h1>{e(title)}</h1><p class="sub">{now} · luxury menswear in your sizes, at least 50% below comparable items of the same condition</p>
+<body><main><h1>{e(title)}</h1><p class="sub">{now} · luxury menswear in your sizes, at least {hi:.0f}% below what similar items in the same condition sell for</p>
 {banner}<div class="stats">{stats_html}</div>
 <h2>Deals</h2>{deals_html}
-<h2>Close calls (40–50% below)</h2>{close_html}
+<h2>Close calls ({lo:.0f}–{hi:.0f}% below)</h2>{close_html}
 <h2>Collectibles: coins, watches, Hebrew books, Judaica</h2>{finds_html}
 <h2>Sources</h2><table><tr><th>Source</th><th>Status</th><th>Searches</th><th>Listings</th><th>Errors</th></tr>{src_rows}</table>
 </main></body></html>"""
@@ -175,7 +176,7 @@ def render_email(deals: list[dict], report_url: str | None, stats: dict | None =
         return (f"<tr><td style='padding:10px 0;border-bottom:1px solid #eee'>"
                 f"<b>{e(d['brand'])}</b>{' · ' + e(d['item_type']) if d.get('item_type') else ''}<br>"
                 f"<a href='{e(d['url'])}'>{e(d['title'][:120])}</a><br>"
-                f"<b>{money(d['price'])}</b> vs {money(d.get('baseline') or d.get('retail'))} typical, "
+                f"<b>{money(d['price'])}</b> vs {money(d.get('baseline') or d.get('retail'))} {'usual sold price' if d.get('deal_basis') == 'comps' else 'retail'}, "
                 f"<b style='color:#1f7a4d'>{d['discount_pct']:.0f}% below</b><br>"
                 f"<span style='color:#666'>{e(d.get('condition_label',''))} · {e(d.get('size_note') or '')} · {e(d.get('site') or '')}</span>"
                 + "".join(f"<br><span style='color:#a15c00'>⚑ {e(f)}</span>" for f in (d.get('red_flags') or []))
@@ -196,7 +197,8 @@ def render_email(deals: list[dict], report_url: str | None, stats: dict | None =
         items += "".join(row(d) for d in groups[c])
     link = f"<p><a href='{e(report_url)}'>Full report</a></p>" if report_url else ""
     if not deals:
-        items = "<tr><td>The search ran. Nothing new was 50% or more below comparable items.</td></tr>"
+        items = (f"<tr><td>The search ran. Nothing new was {(stats or {}).get('min_pct', 35):.0f}% or more below "
+                 "what similar items sell for.</td></tr>")
     foot = ""
     if stats is not None:
         names = {"gemini": "Gemini", "cloudflare": "Cloudflare", "mistral": "Mistral", "openrouter": "OpenRouter", "groq": "Groq"}
