@@ -146,8 +146,11 @@ def value_listing(db: DB, row, rules: dict, retail_hint: Optional[float] = None)
         if same_color:
             comps = [c for c in comps if (c["color"] if "color" in c.keys() else None) == color]
         sold = [c["price_usd"] for c in comps if c["sold"]]
-        # A listing that left the search within a few weeks of first showing up most likely sold.
-        if newest:
+        # A listing that left the search within a few weeks of first showing up most likely sold. Its price
+        # is still the asking price, though, and Dec 17 showed those run 2-3x above what eBay sold listings
+        # really fetch (Hermes loafers $1,322 vs about $350). So with measured asking-to-sold factors set,
+        # gone listings count as asking prices and get scaled like the rest.
+        if newest and not rules.get("asking_to_sold"):
             sold += [c["price_usd"] for c in comps if not c["sold"] and "first_seen" in c.keys()
                      and _days(c["last_seen"], newest) >= 2 and _days(c["first_seen"], c["last_seen"]) <= gone_days]
         if len(sold) >= min_n:

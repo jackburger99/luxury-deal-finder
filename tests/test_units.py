@@ -272,3 +272,33 @@ def test_asking_prices_scaled_to_sold_prices(tmp_path):
     # shop markdowns keep their own, higher bar
     r = Valuation(retail=1000, retail_discount_pct=40)
     assert is_deal(r, 35, 50) == (False, "") and is_deal(r, 35)[0]
+
+
+def test_gone_listings_are_scaled_like_asking_prices(tmp_path):
+    """Dec 17: listings that vanished from search kept their asking price and made a $1,322 'sold price' for
+    used Hermes loafers that really sell for about $350. They now count as asking prices and get scaled."""
+    from dealfinder.comps import value_listing
+    from dealfinder.db import DB
+    rules = CFG.settings["deal_rules"]
+    db = DB(tmp_path / "g.db")
+    first, gone, now = "2026-12-01T10:00:00+00:00", "2026-12-05T10:00:00+00:00", "2026-12-17T10:00:00+00:00"
+    ins = ("INSERT INTO listings (key, source, url, title, price_usd, first_seen, last_seen, payload, status, category,"
+           " brand, tier, condition_grade, color, item_type) VALUES (?,?,?,?,?,?,?,'{}', 'extracted', 'dress_shoes',"
+           " 'Hermes', 1, 'good', 'black', 'loafer')")
+    for i in range(12):   # gone within days, asking $1,250-1,360
+        db.conn.execute(ins, (f"h:{i}", "x", "u", "Hermes loafers", 1250 + i * 10, first, gone))
+    db.conn.execute(ins, ("h:99", "x", "u", "Hermes H loafers", 357, now, now))
+    db.commit()
+    v = value_listing(db, db.conn.execute("SELECT * FROM listings WHERE key='h:99'").fetchone(), rules)
+    assert 400 < v.baseline < 500 and v.discount_pct < 35     # about $460 at 35% of asking: not a deal
+    assert "estimated sold price" in v.basis
+
+
+def test_relisted_item_shows_once():
+    from dealfinder.main import _one_each
+    base = dict(brand="Bottega Veneta", category="belt", item_type="belt", condition="new_with_tags", size_note="90")
+    ds = [dict(base, title="BOTTEGA VENETA Point Lock black belt", price=439.0),
+          dict(base, title="Authentic BOTTEGA VENETA Point Lock black triangle belt", price=439.0),
+          dict(base, title="BOTTEGA VENETA Point Lock black belt size 95", price=439.0, size_note="95")]
+    out = _one_each(ds)
+    assert len(out) == 2 and {d["size_note"] for d in out} == {"90", "95"}

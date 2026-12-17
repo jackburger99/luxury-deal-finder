@@ -367,14 +367,20 @@ def _store_extraction(cfg: Config, db: DB, key: str, l: Listing, ex: dict) -> No
 
 # ---------------------------------------------------------------- deals
 def _one_each(ds: list[dict]) -> list[dict]:
-    """The same item listed more than once (same brand and title) shows once, at its lowest price."""
-    best: dict[tuple, dict] = {}
-    for d in ds:
-        k = ((d.get("brand") or "").lower(), normalize(d.get("title") or ""))
-        if k not in best or d["price"] < best[k]["price"]:
-            best[k] = d
-    keep = {id(d) for d in best.values()}
-    return [d for d in ds if id(d) in keep]
+    """The same item listed more than once shows once, at its lowest price: same brand and title, or (Dec 17:
+    a seller relisting one belt under reworded titles) same brand, type, condition, size and price."""
+    def dedupe(items, key):
+        best: dict[tuple, dict] = {}
+        for d in items:
+            k = key(d)
+            if k not in best or d["price"] < best[k]["price"]:
+                best[k] = d
+        keep = {id(d) for d in best.values()}
+        return [d for d in items if id(d) in keep]
+    brand = lambda d: (d.get("brand") or "").lower()
+    ds = dedupe(ds, lambda d: (brand(d), normalize(d.get("title") or "")))
+    return dedupe(ds, lambda d: (brand(d), d.get("category"), d.get("item_type"), d.get("condition"),
+                                 normalize(d.get("size_note") or ""), round(float(d.get("price") or 0))))
 
 
 def find_deals(cfg: Config, db: DB, run_started: str) -> tuple[list[dict], list[dict]]:
