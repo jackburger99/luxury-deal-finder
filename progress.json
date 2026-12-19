@@ -1,0 +1,77 @@
+{
+  "updated_utc": "2026-12-19T10:30:25+00:00",
+  "minutes_running": 62,
+  "step": "finished",
+  "detail": "",
+  "listings_found": 21396,
+  "sources_done": {
+    "ebay": {
+      "status": "ok",
+      "listings": 16393,
+      "new": 930,
+      "errors": 0
+    },
+    "etsy": {
+      "status": "skipped: ETSY_API_KEY / ETSY_SHARED_SECRET not set (free at etsy.com/developers)"
+    },
+    "store_feeds": {
+      "status": "ok",
+      "listings": 4600,
+      "new": 0,
+      "errors": 6
+    },
+    "site_sweep": {
+      "status": "skipped: disabled in settings"
+    },
+    "google_shopping": {
+      "status": "skipped: disabled in settings"
+    },
+    "grailed_apify": {
+      "status": "skipped: disabled in settings"
+    },
+    "marketplaces": {
+      "status": "ok",
+      "listings": 403,
+      "new": 389,
+      "errors": 0
+    },
+    "marketplaces / poshmark": {
+      "status": "ok",
+      "listings": 400,
+      "errors": 0
+    },
+    "marketplaces / rubylane": {
+      "status": "ok",
+      "listings": 0,
+      "errors": 0
+    },
+    "marketplaces / ctbids": {
+      "status": "ok",
+      "listings": 3,
+      "errors": 0
+    },
+    "gsa_auctions": {
+      "status": "skipped: GSA_API_KEY not set (free key from api.data.gov)"
+    },
+    "public_surplus": {
+      "status": "ok",
+      "listings": 0,
+      "new": 0,
+      "errors": 0
+    }
+  },
+  "ai_to_read": 1319,
+  "ai_read_so_far": 1319,
+  "ai_percent_done": 100,
+  "ai_by_reader": {
+    "gemini": 947,
+    "gemma": 8,
+    "cloudflare": 356,
+    "groq": 8
+  },
+  "ai_errors": 0,
+  "source_errors": 6,
+  "ai_stopped": null,
+  "deals": 41,
+  "close_calls": 22
+}
