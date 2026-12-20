@@ -47,6 +47,31 @@ class BrandMatcher:
                     best = (len(p), b)
         return best[1]
 
+    def named_in(self, brand: Brand, text: str | None) -> bool:
+        hay = f" {normalize(text or '')} "
+        return any(f" {p} " in hay for p in brand.match_phrases)
+
+    def first_in(self, text: str | None) -> Optional[Brand]:
+        """The listed brand named earliest in the text (longest phrase on a tie), honoring excludes."""
+        hay = f" {normalize(text or '')} "
+        best: tuple[int, int, Optional[Brand]] = (10 ** 9, 0, None)
+        for b in self.brands:
+            if any(contains_phrase(hay, x) for x in b.exclude) and not contains_phrase(hay, b.name):
+                continue
+            for p in b.match_phrases:
+                i = hay.find(f" {p} ")
+                if i >= 0 and (i < best[0] or (i == best[0] and len(p) > best[1])):
+                    best = (i, len(p), b)
+        return best[2]
+
+    def brand_for(self, ai_brand: Optional[Brand], title: str | None) -> Optional[Brand]:
+        """The listing's own title wins: when it names a listed brand and not the one the AI picked (Dec 20: a
+        Bally derby found by an "Edward Green" search was read as Edward Green), the title's first brand counts."""
+        t = self.first_in(title)
+        if ai_brand is None or t is None or self.named_in(ai_brand, title):
+            return ai_brand or t
+        return t
+
     def canonical(self, name: str | None) -> Optional[Brand]:
         if not name:
             return None

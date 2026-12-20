@@ -302,3 +302,25 @@ def test_relisted_item_shows_once():
           dict(base, title="BOTTEGA VENETA Point Lock black belt size 95", price=439.0, size_note="95")]
     out = _one_each(ds)
     assert len(out) == 2 and {d["size_note"] for d in out} == {"90", "95"}
+
+
+def test_title_brand_wins_over_search_brand(tmp_path):
+    """Dec 20: a Bally Scribe derby found by an 'Edward Green' search was read and priced as Edward Green."""
+    from dealfinder.db import DB
+    from dealfinder.main import fix_brands_from_titles
+    m = CFG.matcher
+    eg, bally = m.by_name["Edward Green"], m.by_name["Bally"]
+    t = "rrp1100$ BALLY Scribe shoes derby mens UK10/US11 lace up lobb Authentic"
+    assert m.brand_for(eg, t).name == "Bally"
+    assert m.brand_for(bally, t).name == "Bally"
+    assert m.brand_for(eg, "Edward Green Dover derby, like Alden").name == "Edward Green"   # AI's brand is in the title
+    assert m.brand_for(eg, "Black derby shoes UK 10").name == "Edward Green"                # title names no brand
+    db = DB(tmp_path / "b.db")
+    db.conn.execute("INSERT INTO listings (key, source, url, title, price_usd, first_seen, last_seen, payload, status,"
+                    " category, brand, tier, model_line) VALUES ('k','x','u',?,323,'t','t','{}','extracted','dress_shoes',"
+                    " 'Edward Green', 1, 'Dover')", (t,))
+    db.commit()
+    assert fix_brands_from_titles(CFG, db) == 1
+    row = db.conn.execute("SELECT brand, tier, model_line FROM listings").fetchone()
+    assert row["brand"] == "Bally" and row["tier"] == bally.tier and row["model_line"] is None
+    assert fix_brands_from_titles(CFG, db) == 0

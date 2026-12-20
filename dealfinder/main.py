@@ -345,6 +345,8 @@ def _store_extraction(cfg: Config, db: DB, key: str, l: Listing, ex: dict) -> No
     ai_brand = (ex.get("brand") or "").strip()
     if ai_brand and ai_brand.lower() not in ("unknown", "none", "n/a"):
         brand = cfg.matcher.canonical(ai_brand) or cfg.matcher.find(ai_brand)
+        if brand is not None:     # a brand that isn't on the list stays rejected, whatever the title names
+            brand = cfg.matcher.brand_for(brand, l.title)
     else:  # the AI couldn't tell; fall back to the title only (never the shop's name)
         brand = cfg.matcher.find(l.title)
     if brand is None:
@@ -381,6 +383,21 @@ def _one_each(ds: list[dict]) -> list[dict]:
     ds = dedupe(ds, lambda d: (brand(d), normalize(d.get("title") or "")))
     return dedupe(ds, lambda d: (brand(d), d.get("category"), d.get("item_type"), d.get("condition"),
                                  normalize(d.get("size_note") or ""), round(float(d.get("price") or 0))))
+
+
+def fix_brands_from_titles(cfg: Config, db: DB) -> int:
+    """Listings read before Dec 20 could carry the brand of the search that found them rather than the one in
+    their own title. Puts them under the title's brand, so they are priced and compared with the right items."""
+    fixed = 0
+    by_name = cfg.matcher.by_name
+    for r in db.conn.execute("SELECT key, title, brand FROM listings WHERE status='extracted' AND brand IS NOT NULL").fetchall():
+        cur = by_name.get(r["brand"])
+        new = cfg.matcher.brand_for(cur, r["title"])
+        if cur is not None and new is not None and new.name != cur.name:
+            db.conn.execute("UPDATE listings SET brand=?, tier=?, model_line=NULL WHERE key=?", (new.name, new.tier, r["key"]))
+            fixed += 1
+    db.commit()
+    return fixed
 
 
 def find_deals(cfg: Config, db: DB, run_started: str) -> tuple[list[dict], list[dict]]:
@@ -503,6 +520,8 @@ def _run(cfg: Config, db: DB, sources: list[Source], extractor: Extractor, out_d
     stats["ai_backlog"] = db.conn.execute("SELECT COUNT(*) FROM listings WHERE status='new'").fetchone()[0]
     stats["ai_requests"] = getattr(extractor, "requests", None)
     progress.note("checking prices for deals")
+    stats["brands_fixed_from_titles"] = fix_brands_from_titles(cfg, db)
+    log.info("brands corrected from listing titles: %d", stats["brands_fixed_from_titles"])
     deals, close = find_deals(cfg, db, started)
     progress.deals(len(deals), len(close))
 
